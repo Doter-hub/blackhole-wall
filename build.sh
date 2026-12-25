@@ -19,6 +19,7 @@ MANI=${MANI:-$HOME/sfondi/1000090643.jpg}; Q=(); for n in morte-nera luna vortic
 if ((${#Q[@]})); then
   g++ -O2 -o "$B/punti" punti.cpp; python3 sfondi.py "$B" "$MANI" "${Q[@]}"
   for n in "${Q[@]}"; do [[ $n == vortice ]] || "$B/punti" "$B/$n.f32" 2560 1600 "$B/$n.bin" > "$B/$n.ppm"; ffmpeg -v error -y -i "$B/$n.ppm" "$B/$n.png"; mv "$B/$n.png" ~/Pictures/wallpapers/; mv "$B/$n.bin" "$D/"; done
+  if [[ -s $B/luna-dietro.f32 ]]; then for n in dietro spicchio; do "$B/punti" "$B/luna-$n.f32" 2560 1600 "$B/luna-$n.bin" > /dev/null; done; cat "$B/luna-dietro.bin" "$B/luna-spicchio.bin" > "$D/luna2.bin"; fi
 fi
 for b in blackhole-term blackhole-open; do install -m755 "$B/$b" ~/.local/bin/$b.new; mv ~/.local/bin/$b.new ~/.local/bin/$b; done
 mkdir -p ~/.config/fastfetch; cp fastfetch/blackhole.jsonc ~/.config/fastfetch/; cp start.sh "$D/start.sh"; install -m755 sfondo ~/.local/bin/sfondo

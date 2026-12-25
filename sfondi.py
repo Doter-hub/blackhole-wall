@@ -92,9 +92,18 @@ def luna(img):
     moon += .5 * S(.93, .995, np.sqrt(r2)) * S(-.4, .5, X - .4 * Y)
     hand = S(.05, -.05, Y + .42 + .70 * (X + 1.07) + .05 * np.sin(X * 7)) * body                                # le dita davanti alla luna
     front = body & (hand < .5); t = np.where(front, np.minimum(1, moon) * .8, t ** 1.35 * .95)
-    t = np.where((t < .02) & ~front, .0042, t)
+    t = np.where((t < .02) & ~front, .0042, t); near = np.hypot(x - cx, y - cy)
     hands = ~front & (t > .012) & (((X > 1.35) & (Y < .62)) | ((Y < -.22) & ~((X > .8) & (X <= 1.35) & (Y > -.55))))                              # tutto il resto e' polvere e luce
-    save("luna", t, np.where(front, 1, np.where(hands, 2, 0)), np.where(front, Z, S(-1.6, 2.0, X)))
+    side = S(-1.6, 2.0, X); q4 = blur(hands[::8, ::8].astype(np.float32), 7)                                # quanto ogni punto segue la mano: sfumato, cosi' niente strappi
+    gx, gy = np.clip(x / 8, 0, q4.shape[1] - 1.001), np.clip(y / 8, 0, q4.shape[0] - 1.001); ix, iy = gx.astype(int), gy.astype(int); gx, gy = gx - ix, gy - iy
+    seg = (q4[iy, ix] * (1 - gx) + q4[iy, ix + 1] * gx) * (1 - gy) + (q4[iy + 1, ix] * (1 - gx) + q4[iy + 1, ix + 1] * gx) * gy   # senza gradini: niente strisce quando si muove
+    save("luna", t, np.where(front, 1, np.where(hands, 2, 0) + np.where(front, 0, .4 * seg)), np.where(front, Z, side))
+    # quello che la luna nasconde: luce e dita che continuano dietro, e lo spicchio di luna coperto dalle dita
+    out = (~body & (near < 1.6 * R)).astype(np.float32)[::4, ::4]; num, den = blur(np.minimum(t, .7)[::4, ::4] * out, 22), blur(out, 22)
+    back = np.kron(num / np.maximum(den, 1e-3), np.ones((4, 4), np.float32))[:H, :W]; back = blur(back[::2, ::2], 6).repeat(2, 0).repeat(2, 1)
+    back *= (.45 + .75 * S(.30, 1, np.sqrt(r2))) * (.35 + 1.3 * fbm(x / 34, y / 34, 61))
+    save("luna-dietro", np.where(body & (hand < .5), back, 0), -.1 - .4 * seg, side)
+    save("luna-spicchio", np.where(body & (hand >= .5), np.minimum(1, moon) * .8, 0), np.full_like(t, 1.3), Z)
     print("luna", cx, cy, R, file=sys.stderr)
 
 

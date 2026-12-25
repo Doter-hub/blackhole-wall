@@ -37,7 +37,7 @@
 #include "viewporter.h"
 using namespace std;
 
-const double BOOM[4][4] = {{1.35, 2.7, .95, 1.55}, {2.35, 1.75, 1.75, 1.6}, {1.5, 1.55, 1.7, 2.0}, {1.5, 1.35, 2.1, 2.0}};                    // quando esplode (secondi)
+const double BOOM[4][4] = {{1.35, 2.7, .95, 1.55}, {2.6, 2.2, 1.75, 1.6}, {1.5, 1.55, 1.7, 2.0}, {1.5, 1.35, 2.1, 2.0}};                    // quando esplode (secondi)
 const float FLY = .95, SPREAD = .4, REVEAL = .22, BACK = .5;  // volo dei puntini, scaglionamento, comparsa del terminale, ritorno dello sfondo
 // da dove arrivano i puntini in volo: 0 scoppio, 1 getti, 2 spirale da fuori, 3 dritti da fuori, 4 dall'oggetto che esplode, 5 anello, 6 dal basso, 7 correnti orizzontali, 8 tornado
 const int STYLE[4][4] = {{0, 0, 1, 2}, {0, 4, 3, 3}, {0, 6, 2, 5}, {0, 7, 0, 8}};
@@ -153,14 +153,23 @@ void scena(int h, int ty, inout vec2 P, inout float size) {
     al = q.y; bool st = p.x < .5;
     if (st) { al *= 1. + min(1., T)*.5*sin(T*6.*(.5 + n) + n*40.); P += vec2(-24., 4.)*ss(0., 1., T/2.5)*T; }
     if (anim == 0) {
-      float kick = exp(-7.*max(0., T - 1.42))*step(1.42, T); if (!st) P += vec2(14., -5.)*kick + vec2(sin(T*90. + n*6.), cos(T*77.))*1.6*ss(.4, 1.3, T)*step(T, 1.42);
-      if (p.x > 1.5) al = min(1., al + .8*ss(.3, 1.35, T)*(1. - late));            // il piatto si carica
-    } else if (anim == 1 && !st) {                                          // crepe, lampi, poi tutto salta
-      vec2 d = (p.zw - DS)/500.; float cr = abs(sin(d.x*7. + 3.*sin(d.y*5.)) + sin(d.y*9. + 2.*sin(d.x*6.)));
-      float go = ss(.12, 1., x)*1.5 - length(d - vec2(.1, -.05)); float hot = ss(.22, .0, cr)*step(0., go);
-      al = max(al*(1. - .5*x), hot*(.6 + .4*sin(T*40. + n*9.))); tin = hot; size *= 1. + .8*hot;
-      P = DS + (p.zw - DS)*(1. - .05*x + .012*sin(T*50.)*x) + vec2(sin(T*83.), cos(T*71.))*7.*x*x;
-      if (boom >= 0.) al = 0.;
+      float ch = ss(.35, 1.2, T)*(1. - .55*ss(1.2, 1.34, T)*step(T, 1.38)), fire = step(1.38, T), dF = length(p.zw - F);
+      if (!st) {                                                            // luce dell'energia sulla corazza, tremito, rinculo
+        float lit = exp(-dF/170.)*ch + fire*exp(-dF/(260. + 60.*sin(T*47.)))*(1. - ss(2.45, 2.6, T)); al = min(1., al*(1. - .35*ss(1.0, 1.34, T)*(1. - fire)) + .75*lit*(.4 + .6*n)); tin = clamp(lit*1.3, 0., 1.)*step(.25, n);
+        P += vec2(30., -11.)*exp(-5.*max(0., T - 1.38))*fire + vec2(sin(T*91. + n*3.), cos(T*77.))*(1.4*ss(.5, 1.34, T) + 1.6*fire*(1. - late));
+      }
+      if (p.x > 1.5) al = min(1., al + .55*ch);
+    } else if (anim == 1 && !st) {                                          // crepe dal nucleo, implosione, poi va in pezzi
+      vec2 d = (p.zw - DS)/500., k0 = p.zw + 26.*sin(p.wz/41.) + 14.*sin(p.wz/17. + 2.), id = floor(k0/88.), c0 = (id + .5)*88.; float hk = h1(id.x*3.1 + id.y*17.7), hj = h1(id.x*7.3 + id.y*5.9);
+      float cr = abs(sin(d.x*7. + 3.*sin(d.y*5.)) + sin(d.y*9. + 2.*sin(d.x*6.))), go = ss(.10, .85, x)*1.6 - length(d - vec2(.1, -.05));
+      float hot = ss(.26, .0, cr)*ss(0., .12, go), co = exp(-dot(d, d)*7.)*ss(.45, 1., x), im = ss(.84, 1., x), pul = .65 + .35*sin(T*(20. + 30.*x) - length(d)*9.);
+      al = max(al*(1. - .35*x), max(hot*pul, co*(.5 + .5*n))); tin = max(hot*(1. - im), co*.5*(1. - im)); size *= 1. + .7*hot + .4*co;
+      P = DS + (p.zw - DS)*(1. + .02*ss(.3, .8, x) - .20*im*im) + vec2(sin(T*83.), cos(T*71.))*(2.*x + 9.*x*x*x);
+      if (boom >= 0.) {                                                     // ogni pezzo vola via girando, i bordi ancora incandescenti
+        float e = 1. - exp(-1.9*boom), far = length(c0 - DS)/500., rim = max(abs(fract(k0.x/88.) - .5), abs(fract(k0.y/88.) - .5))*2.; vec2 dir = normalize(c0 - DS + (vec2(hk, hj) - .5)*260. + .01);
+        P = DS + (c0 - DS)*.80 + dir*(520. + 1050.*hk + 500.*far)*e + rot((hj - .5)*13.*e)*(p.zw - c0)*(1. - .25*e) + (vec2(n, h1(n*91.)) - .5)*70.*e*e;
+        al = min(1., q.y*1.2 + .9*ss(.55, 1., rim)*exp(-3.*boom))*exp(-1.7*boom)*step(.12, n + .5*exp(-4.*boom)); tin = ss(.5, 1., rim)*exp(-2.2*boom); size = q.x*1.15;
+      }
     } else if (anim == 2) {
       float w = st ? .25 : 1.; P = mix(P, F + (P - DI)*zo, w); size *= mix(1., min(1.6, zo), w); if (p.x > 1.5) al = min(1., al + ss(.2, .8, x));
       P += vec2(sin(T*97. + n), cos(T*81.))*5.*ss(.5, .9, x);
@@ -172,30 +181,55 @@ void scena(int h, int ty, inout vec2 P, inout float size) {
     if (boom > 0. && anim != 1) {                                           // l'onda d'urto porta via tutto
       vec2 d = P - O; float l = length(d) + 1., w = max(0., boom*2600. - l*.8); P += d/l*w*(.5 + n); al *= exp(-w/420.);
     }
-  } else if (h == 0) {                                                      // il pianeta
-    if (anim == 0 && boom < 0.) {
-      float s = sqrt(p.x), a = p.y, r = 150.; vec2 d = s*vec2(cos(a), sin(a)); float z = sqrt(max(0., 1. - s*s));
-      float lon = atan(d.x, z) + T*.35, land = ss(-.1, .25, sin(lon*3. + 2.*sin(d.y*4.))*cos(d.y*3.7 + sin(lon*2.)));
-      float hit = ss(1.62, 2.3, T); P = PL + d*r*(1. + .05*hit*sin(T*60. + a*5.)) + vec2(sin(T*91.), cos(T*77.))*6.*hit;
-      al = ss(.05, .5, T)*(.12 + .75*land)*max(.08, dot(vec3(d.x, -d.y, z), normalize(vec3(.6, .5, .62)))) + hit*ss(.9, .2, length(P - PL - vec2(130., -50.))/r/1.7*(1.2 - hit)); tin = hit*.6;
+  } else if (h == 0) {                                                      // il pianeta: si scalda dal punto colpito, si crepa, si gonfia, esplode a pezzi
+    float s = sqrt(p.x), a = p.y, r = 150.; vec2 d = s*vec2(cos(a), sin(a)), I = normalize(F - PL)*.86; float z = sqrt(max(0., 1. - s*s));
+    float lon = atan(d.x, z) + min(T, 2.6)*.35, land = ss(-.1, .25, sin(lon*3. + 2.*sin(d.y*4.))*cos(d.y*3.7 + sin(lon*2.)));
+    float hit = ss(1.50, 2.55, T), heat = ss(.30, -.05, length(d - I) - 2.1*hit)*step(1.50, T), cr = ss(.30, .02, abs(sin(d.x*8. + 3.*sin(d.y*6.)) + sin(d.y*10. + 2.*sin(d.x*7.))))*ss(-.2, .2, 2.6*hit - length(d - I));
+    float sq = 1. + .022*hit*sin(T*63. + a*3.)*hit + .10*hit - .30*ss(2.48, 2.6, T);
+    P = PL + d*r*sq + vec2(sin(T*91.), cos(T*77.))*8.*hit*hit;
+    al = ss(.05, .5, T)*((.12 + .75*land)*max(.08, dot(vec3(d.x, -d.y, z), normalize(vec3(.6, .5, .62))))*(1. - .4*hit)) + max(heat*(.22 + .78*land)*(.4 + .6*p.z)*(.45 + .55*z), cr); tin = clamp(max(cr, heat*(1.1 - .9*ss(.5, .0, length(d - I)))), 0., 1.); size *= 1. + .4*heat;
+    if (boom >= 0.) {
+      vec2 k0 = d*3.2 + .5*sin(d.yx*6.), id = floor(k0), c0 = (id + .5)/3.2; float hk = h1(id.x*3.1 + id.y*17.7 + 4.), e = 1. - exp(-2.4*boom), tail = p.z*p.z;
+      P = PL + c0*r + normalize(c0 + (vec2(hk, h1(hk*53.)) - .5)*.8 - I*.35)*(260. + 1150.*hk)*e*(1. - .45*tail) + rot((hk - .5)*12.*e)*(d - c0)*r*(1. - .3*e) + (vec2(p.w, h1(p.w*77.)) - .5)*90.*e;
+      al = (.95 - .6*tail)*exp(-2.3*boom); tin = tail*.9*exp(-1.2*boom); size = q.x*1.2;
     }
   } else if (h == 1) {                                                      // gli otto raggi che si uniscono
     float i = floor(p.x*8.), a = i*.7854 + .3, s = p.y; vec2 rim = (anim == 2 ? F : DI) + vec2(cos(a), sin(a)*1.0)*128.*zo; vec2 A = anim == 2 ? F : F;
-    float on = anim == 0 ? ss(.45 + i*.05, .75 + i*.05, T) : ss(.25 + i*.03, .5 + i*.03, x), off = anim == 0 ? step(T, 2.1) : 1.;
-    if ((anim == 0 || anim == 2) && boom < 0.) { P = mix(rim, A, s) + (p.zw - .5)*4.*zo; al = step(s, on)*on*off*(.55 + .45*sin(s*40. - T*50.)); tin = 1.; }
+    float on = anim == 0 ? ss(.40 + i*.07, .62 + i*.07, T) : ss(.25 + i*.03, .5 + i*.03, x), off = anim == 0 ? 1. - ss(2.45, 2.6, T) : 1.;
+    if ((anim == 0 || anim == 2) && boom < 0.) { P = mix(rim, A, s) + (p.zw - .5)*4.*zo; float pk = pow(.5 + .5*sin(s*13. - T*26.), 4.); al = step(s, on)*on*off*(.35 + .65*pk); size *= 1. + .8*pk; tin = 1. - .7*pk*step(1.1, T); }
   } else if (h == 2) {                                                      // il raggio
-    if (anim == 0 && boom < 0.) {
-      float s = p.x, on = ss(1.38, 1.60, T); vec2 d = PL - F, u = normalize(d); float wd = (5. + 9.*on)*(1. + .25*sin(T*70.)); 
-      s = fract(s + T*2.5); P = F + d*s + vec2(-u.y, u.x)*(p.z - .5)*wd*(p.w*.8 + .2)*2.; al = step(s, on)*step(1.38, T)*(1. - .5*abs(p.z - .5)); tin = ss(.12, .5, abs(p.z - .5)); size *= 1.25;
+    if (anim == 0 && T > 1.38 && boom < .12) {                              // nucleo bianco, due eliche lilla attorno, scintille
+      vec2 I = PL + normalize(F - PL)*132., d = I - F, u = normalize(d), v = vec2(-u.y, u.x); float L = length(d), on = pow(ss(1.38, 1.52, T), .8), pw = (.75 + .5*ss(1.5, 2.55, T))*(1. + .16*sin(T*70.))*(1. - ss(2.52, 2.62, T)), g = p.z + p.w - 1., s = fract(p.x + T*3.1), off;
+      float fan = ss(0., .10, s);                                           // esce stretto dal punto dove si uniscono i raggi
+      if (p.y < .5) { off = g*13.*pw*(.35 + .65*fan); al = 1.; tin = ss(.35, .9, abs(g))*.7; size *= 1.35; }
+      else if (p.y < .78) { float k = p.y < .64 ? 0. : 3.1416, w = s*L/46. - T*34. + k; off = sin(w)*21.*pw*fan + g*3.; al = .35 + .6*(.5 + .5*cos(w)); tin = 1.; size *= 1. + .25*cos(w); }
+      else { float ag = fract(T*2.6 + p.w), sg = p.z < .5 ? -1. : 1.; off = sg*(8. + ag*(30. + 110.*h1(p.z*91.)))*pw; s = clamp(s - ag*.05, 0., 1.); al = (1. - ag)*.8; tin = step(.4, p.z); size *= .85; }
+      P = F + d*s + v*off + v*sin(T*60.)*1.5; al *= step(s, on);
     } else if (anim == 2 && boom < .25) {                                   // verso di noi: riempie lo schermo
       float on = ss(.70, 1., x), a = p.y*6.2831853, s = fract(p.x + T*3.); float r = (20. + 2100.*pow(s, 1.6))*on; P = F + vec2(cos(a), sin(a))*r; al = step(.70, x)*(1. - s*.35)*(1. - ss(0., .25, boom)); tin = ss(0., .5, s); size *= 1. + 1.6*s;
     }
   } else if (h == 3) {                                                      // bagliore, scintille
     float a = p.y*6.2831853, r = sqrt(p.x);
-    if (anim == 0 && boom < 0.) { float c = ss(.8, 1.4, T)*step(T, 2.15); P = F + vec2(cos(a), sin(a))*r*r*(24. + 26.*c)*(1. + .2*sin(T*60.)); al = c*(1.1 - r); tin = r; }
+    if (anim == 0 && boom < 0.) {                                           // energia risucchiata nel punto focale, poi la vampata
+      float c = ss(.45, 1.3, T), pre = 1. - .6*ss(1.2, 1.36, T)*step(T, 1.38), fi = step(1.38, T), fl = fi*exp(-6.*(T - 1.38));
+      if (p.z < .45) { P = F + vec2(cos(a), sin(a))*r*r*(20. + 30.*c*pre + 26.*fi + 210.*fl)*(1. + .15*sin(T*60.)); al = max(c, fl)*(1.08 - r)*(1. - ss(2.5, 2.6, T)); tin = r*(1. - fl); size *= 1. + .5*fl; }
+      else { float ag = fract(T*1.15 + p.x), R = pow(1. - ag, 1.5)*(120. + 330.*p.w), w = a + ag*ag*5.; P = F + vec2(cos(w), sin(w)*.9)*R; al = ss(.3, .7, T)*(1. - ss(1.15, 1.34, T))*ag*(1. - ss(.92, 1., ag))*.95; tin = step(.35, p.w); }
+    }
     else if (anim == 2 && boom < 0.) { float c = ss(.35, .75, x); P = F + vec2(cos(a), sin(a))*r*r*(30. + 90.*c); al = c*(1.1 - r); tin = r; }
-    else if (anim == 1 && boom < 0.) {                                      // piccole esplosioni sulla superficie
-      float i = floor(p.z*14.), t0 = .25 + .062*i, e = (x - t0)/.16; vec2 c = DS + vec2(h1(i + 2.) - .5, h1(i + 5.) - .5)*640.; if (e > 0. && e < 1.) { P = c + vec2(cos(a), sin(a))*r*95.*(1. - pow(1. - e, 3.)); al = (1. - e); tin = e; }
+    else if (anim == 1 && boom < 0.) {                                      // esplosioni a catena lungo la trincea, poi ovunque
+      float i = floor(p.z*20.), t0 = i < 9. ? .10 + .045*i : .46 + .042*(i - 9.), e = (x - t0)/(.17 + .08*h1(i + 9.)), big = 120. + 130.*h1(i + 3.);
+      vec2 c = i < 9. ? DS + vec2(420. - 92.*i, 14. + 10.*sin(i*2.)) : DS + rot(i*2.4)*vec2(110. + 300.*h1(i + 5.), 0.);
+      if (e > 0. && e < 1.) { float g = 1. - pow(1. - e, 3.), f = h1(p.w*91.7 + p.y*3.), lob = 1. + .13*sin(a*4. + i*3.) + .10*sin(a*7. - i*5.) + .08*sin(a*13. + i); bool sp = p.w < .22;   // palla di fuoco piena e sfumata, piu' le schegge
+        P = c + vec2(cos(a), sin(a))*big*g*(sp ? .7 + 1.7*f*f : (r*.65 + f*.35)*lob) + vec2(0., -18.*e); al = pow(1. - e, sp ? 1.1 : 1.7)*(sp ? .8 : 1.15 - .6*r); tin = sp ? .8 : ss(.1, .8, e + r*.35 - .2); size *= sp ? 1. : 1.5; }
+    }
+  } else if (h == 5) {
+    if (anim == 0) {                                                        // schizzi dal punto colpito, anello alla bocca del raggio
+      vec2 I = PL + normalize(F - PL)*132., u = normalize(F - PL), v = vec2(-u.y, u.x); float a = p.y*6.2831853;
+      if (p.w < .22) { float e = (T - 1.38)/.55; if (e > 0. && e < 1.) { float R = 30. + 330.*(1. - pow(1. - e, 2.5)); P = F - u*70.*e + v*cos(a)*R + u*sin(a)*R*.28 + (p.zw - .5)*6.; al = pow(1. - e, 1.6); tin = .7; } }
+      else if (T > 1.5 && boom < .1) { float ag = fract(T*1.9 + p.x), sp = (p.z + h1(p.z*71.3) - 1.)*1.8; vec2 d = u*cos(sp) + v*sin(sp); P = I + d*(6. + ag*(90. + 330.*p.w*p.w)*(.6 + .6*ss(1.5, 2.5, T))) + v*sin(a)*5.; al = pow(1. - ag, 1.3)*ss(1.5, 1.6, T); tin = ss(.1, .6, ag); size *= 1.3 - .5*ag; }
+    } else if (anim == 1 && boom < .3) {                                    // lame di luce che escono dalle crepe
+      float i = floor(p.z*15.), a = i*2.39996 + .25*sin(T*1.4 + i), t0 = .42 + .032*i, on = ss(t0, t0 + .16, x), s = p.x, wd = (.012 + .035*h1(i + 2.))*(1. + .4*sin(T*31. + i*5.)); float lg = (330. + 1250.*h1(i + 6.))*on*(1. + 1.2*max(boom, 0.));
+      a += (p.y - .5 + (p.w - .5))*wd; P = DS*1. + vec2(cos(a), sin(a))*(40. + (400. + lg)*s); al = min(1., 1.5*on*pow(1. - s, .9)*(.45 + .55*p.w))*exp(-9.*max(boom, 0.))*step(0., x - t0); tin = .35 + .6*s;
     }
   } else if (h == 4 && anim == 3) {                                         // stelle che si allungano
     vec2 c = vec2(1280., 800.), d = normalize(p.zw - c); float lag = p.x, k = pow(x, 2.2), l = log(length(p.zw - c)/18.), sp = .6 + .6*p.y;   // chi esce dallo schermo rinasce al centro
@@ -208,34 +242,40 @@ R"(const vec2 MO = vec2(1052., 769.); const float MR = 295.;
 void scena(int h, int ty, inout vec2 P, inout float size) {
   if (ty > 0) return;
   float x = clamp(T/B, 0., 1.), n = h1(p.z*.37 + p.w*1.7), n2 = h1(p.z*1.3 + p.w*.71); P = p.zw; al = q.y;
-  bool moon = p.x > .5 && p.x < 1.5, hand = p.x > 1.5; float side = p.y*2. - 1.; vec2 d = P - MO; float l = length(d) + 1.;
-  float br = ss(0., .6, T);
-  if (!moon && !hand) { al *= 1. + .4*br*sin(T*5.*(.5 + n) + n*40.); }
-  if (anim == 0) {                                                          // compressa fino a un punto
-    float k = pow(x, 1.7);
-    if (moon) { P = MO + rot(k*5.)*d*(1. - .985*ss(0., 1., k)); al = min(1., al*(1. + 2.5*k)); size *= 1. - .25*k; tin = k*.8; }
-    else if (hand) P += vec2(-side*95., -45.)*ss(.05, .9, x) + vec2(sin(T*70. + n), cos(T*63.))*3.*k;
-    else { float f = clamp(k*1.7 - l/1500., 0., 1.); P = MO + rot(f*2.)*d*(1. - f*f); al *= 1. - ss(.8, 1., f); }
+  bool moon = p.x > .5 && p.x < 1.5, die = p.x < -.05; float W = moon ? 0. : ss(.03, .34, (die ? -p.x - .1 : p.x > 1.5 ? p.x - 2. : p.x)/.4), side = p.y*2. - 1.; vec2 d = P - MO; float l = length(d) + 1.;
+  float br = ss(0., .6, T), mr = MR, seen = 1.; vec2 mc = MO; bool hand = p.x > 1.5;             // W: quanto segue la mano. mc, mr: dov'e' la luna adesso
+  float glue = exp(-max(0., l - MR)/170.);                                  // l'alone resta attaccato alla luna
+  if (!moon) al *= 1. + .4*br*(1. - W)*sin(T*5.*(.5 + n) + n*40.);
+  if (anim == 0) {                                                          // compressa fino a un punto; polvere e luce la seguono
+    float k = pow(x, 1.7), sh = 1. - .985*ss(0., 1., k); mr = MR*sh;
+    if (moon) { P = MO + rot(k*5.)*d*sh; al = min(1., al*(1. + 2.5*k)); size *= 1. - .25*k; tin = k*.8; }
+    else {
+      float f = clamp(k*1.7 - l/1500., 0., 1.); vec2 A = MO + rot(mix(f*2., k*2.5, glue))*d*mix(1. - f*f, sh, glue), Hn = P + vec2(-side*46., -22.)*ss(.05, .9, x) + vec2(sin(T*70.), cos(T*63.))*3.*k - d/l*n*n*170.*ss(.1, .9, x)*ss(1.3, 1., l/MR); P = mix(A, Hn, W);
+      float lum = exp(-length(P - MO)/(150. + 90.*k))*k; al = min(1., al*(1. - (1. - W)*ss(.8, 1., f)) + .35*lum); tin = lum*.6; }
     if (moon && boom >= 0.) al = 0.;
   } else if (anim == 1) {                                                   // sabbia: cola tra le dita, dal basso verso l'alto
     float t0 = .10 + (1. - (d.y/MR*.5 + .5))*.62 + .16*n, e = max(0., T - t0);
     if (moon) { float g = e*e*1500.; P += vec2((n - .5)*90.*e + sin(e*9. + n*30.)*10.*min(1., e*3.) - d.x*.35*min(1., e*1.6), g); float fl = 1540. + 46.*n2 - 90.*exp(-pow((P.x - MO.x)/260., 2.))*ss(.4, 1.5, T); if (P.y > fl) { P.y = fl; P.x += (n2 - .5)*560.*min(1., (g - (fl - p.w))/500.); } al = min(1., al*1.15); }
-    else if (hand) P += vec2(side*8., 5.)*ss(.2, 1., x);
-  } else if (anim == 2) {                                                   // lancio: le mani scendono, lei ci viene addosso
-    float up = sin(min(1., x/.42)*1.5708), z = ss(.38, 1., x); float s = 1. + 9.*z*z*z; vec2 c = mix(MO - vec2(0., 330.*up), vec2(1280., 800.), z);
-    if (moon) { P = c + rot(x*1.4)*d*s; size *= min(5., pow(s, .72)); }
-    else if (hand) { P += vec2(side*60.*x, -70.*sin(min(1., x/.3)*3.1416) + 1300.*pow(max(0., x - .25), 1.6)); }
-    else { P = vec2(1280., 800.) + (P - vec2(1280., 800.))*(1. + .6*z*z); if (l < 700.) al *= 1. - ss(.05, .35, x); }
-    if (!moon && length(P - c) < MR*s*.99) al = 0.;
+    else P += vec2(side*8., 5.)*ss(.2, 1., x)*W;
+    if (die) seen = ss(t0 + .10, t0 + .55, T);
+  } else if (anim == 2) {                                                   // lancio: la mano scende, lei ci viene addosso
+    float up = sin(min(1., x/.42)*1.5708), z = ss(.38, 1., x), s = 1. + 9.*z*z*z; vec2 c = mix(MO - vec2(0., 330.*up), vec2(1280., 800.), z); mc = c; mr = MR*s;
+    if (moon) { P = c + rot(x*1.4*ss(0., .3, x))*d*s; size *= min(5., pow(s, .72)); }
+    else {
+      vec2 A = vec2(1280., 800.) + (P - vec2(1280., 800.))*(1. + .6*z*z) + vec2(0., -120.*up)*exp(-l/500.), Hn = P - d/l*n*n*150.*ss(.05, .5, x)*ss(1.3, 1., l/MR) + vec2(side*40.*x, -50.*sin(min(1., x/.3)*3.1416) + 1300.*pow(max(0., x - .25), 1.6)); P = mix(mix(A, c + d*s, glue), Hn, W);   // la polvere sale con lei
+      al *= 1. - (1. - W)*ss(.18, .62, x)*exp(-l/1100.); al *= mix(1., ss(.985, 1.03, length(P - c)/mr), max(ss(0., .12, z), (1. - W)*ss(0., .04, x))); }   // la luna copre quello che ha dietro
   } else {                                                                  // si srotola e diventa un anello
     float t0 = .12 + .5*(d.x/MR*.5 + .5) + .1*n, e = ss(t0, t0 + .75, T);
     if (moon) {
       float r = 470. + 430.*n2*n2, a = atan(d.y, d.x) + 5.*T*T*.55*(700./r) + n*6.2831853*e; vec2 R = rot(-.32)*vec2(cos(a)*r, sin(a)*r*.30);
       P = mix(MO + rot(T*T*.8)*d, MO + R, e); al = mix(al, .35 + .65*(sin(a)*.5 + .5), e); tin = e*step(.86, n);
       if (e > .6 && sin(a) < 0. && length(P - MO) < 40.) al = 0.;
-    } else if (hand) { P += vec2(side*120., 120.)*x*x; al *= 1. - .55*x; }
-    else { P = MO + rot(.25*x*x*(600./(l + 200.)))*d; }
+    } else { P = mix(MO + rot(.25*x*x*(600./(l + 200.)))*d, P + vec2(side*60., 60.)*x*x, W); al *= 1. - .55*x*W; if (die) seen = ss(t0 + .1, t0 + .6, T); }
   }
+  if (!moon && (anim == 0 || anim == 2)) al *= 1. - min(1., 5.*W*(1. - W))*ss(.04, .3, x);   // chi sta a meta' tra mano e luce si spegne, invece di tirarsi in un filo
+  if (die) { float e = length(P - mc)/mr; al *= anim == 0 || anim == 2 ? ss(.98, 1.22, e)*mix(.22, ss(.35, .95, l/MR), W) : seen*mix(.10, ss(.55, 1., l/MR)*.8, W); if (anim == 2 && x > .40) al *= 1. - ss(.40, .62, x)*(1. - W); }
+  if (moon && T < 1.2 && (anim == 0 || (anim == 2 && x < .5))) { vec2 e = (P - MO)/MR; float f = -e.y + .42 + .70*(e.x + 1.07); al *= p.x > 1.2 ? ss(-.03, .05, f) : ss(-.12, -.04, f); }   // le dita restano davanti alla luna
+  else if (p.x > 1.2 && moon) al *= anim == 0 || anim == 2 ? 1. : ss(.1, .5, T);
   if (boom > 0.) {
     if (moon && anim > 1) { al = 0.; if (anim == 2) { P = O + (P - O)*(1. + 2.*boom); al = q.y*exp(-boom*7.); } }
     else if (!(moon && anim == 1)) { vec2 e = P - O; float m = length(e) + 1., w = max(0., boom*2300. - m*.7); if (anim == 1) w *= .15; P += e/m*w*(.5 + n); al *= exp(-w/420.)*(anim == 1 ? exp(-boom*3.) : 1.); }
@@ -276,7 +316,7 @@ static const char *FLYS = R"(void main() {
       x -= h1(g.w + 3.1)*.45; float sg = h1(g.w + 5.7) < .5 ? -1. : 1.;
       dir = vec2((h1(g.w + 9.9) - .5)*.34 + .07*sin(b*20. + boom*9.), sg);
     }
-    if (ty == 4) { P = O; soft = 1.; size = 520.; al = style == 1 ? .5*exp(-5.*max(boom, 0.)) : .95*exp(-8.*max(boom, 0.)); if (boom < 0. || style == 7 || style == 6) al = 0.; }
+    if (ty == 4) { P = O; soft = 1.; size = style == 4 ? 900. : 520.; al = style == 1 ? .5*exp(-5.*max(boom, 0.)) : .95*exp(-8.*max(boom, 0.)); if (boom < 0. || style == 7 || style == 6) al = 0.; }
     else if (x > 0.) {
       float go = 1. - exp(-4.2*x);
       if (ty == 3) {                                         // detriti: un terzo forma l'onda d'urto
@@ -387,9 +427,10 @@ int main(int argc, char **argv) {
   if (!theme && anim == 1) for (int i = 0; i < 260; i++) { float a = 3.1415927f * i / 259; pts.push_back({-1, 0, -210 * cosf(a), -210 * sinf(a), 1.3f, .8f, 1, 0, 0, 0, 0, 0}); }
   if (theme == 1) {                                      // pianeta, otto raggi, raggio, bagliori, stelle in corsa
     auto ex = [&](int h, int n) { for (int i = 0; i < n; i++) pts.push_back({R(), h == 0 || h == 4 ? 6.2831853f * R() : R(), R(), R(), 1.f + .5f * R(), 1, (float)h, 1, 0, 0, 0, 0}); };
-    if (anim == 0) ex(0, 26000); if (anim == 0 || anim == 2) ex(1, 9000), ex(2, anim ? 30000 : 16000); if (anim < 3) ex(3, anim == 1 ? 16000 : 5000);
+    if (anim == 0) ex(0, 34000); if (anim == 0 || anim == 2) ex(1, 9000), ex(2, 30000); if (anim < 3) ex(3, anim == 1 ? 64000 : anim ? 5000 : 12000); if (anim < 2) ex(5, anim ? 24000 : 14000);
     if (anim == 3) for (int i = 0; i < 1500; i++) { float a = 6.2831853f * R(), l = 25 + 900 * sqrtf(R()), b = R(); for (int k = 0; k < 40; k++) pts.push_back({(k + R()) / 40, b, 1280 + l * cosf(a), 800 + l * sinf(a), 1.f + .4f * b, 1, 4, 1, 0, 0, 0, 0}); }
   }
+  if (theme == 2) if (FILE *h = fopen((home + "/.local/share/blackhole/luna2.bin").c_str(), "rb")) { while (fread(d, 4, 6, h) == 6) pts.push_back({d[4], d[5], d[0], d[1], d[2], d[3], 0, 0, 0, 0, 0, 0}); fclose(h); }
   const float OX[4][4] = {{0}, {560, 1800, 1280, 1280}, {1052, 1052, 1280, 1052}, {1280, 1280, 1280, 1280}}, OY[4][4] = {{0}, {930, 830, 800, 800}, {769, 769, 800, 769}, {800, 800, 800, 800}};
   size_t nScene = pts.size(), nFly = 0;
 

@@ -138,10 +138,10 @@ template <class F> static void emitTema(int sid, const Scene &S, double t, F out
     cer(X, Y + (9.5 / 1.41 - 9.5 / 14) * .86 * ch, 1.35 * cw, .26 * ch, 40, .95, 1, 1, u); } break;
   case 4: cielo(0, 0, 38 * cw, H, 70); stazione(t, 19 * cw, H / 2, min(17.5 * cw, H * .47), .5 - .5 * cos(tau), out); break;
   case 5: {                                              // carica, raggio, il pianeta esplode e si ricompone
-    double y = 7 * ch, R = 4.55 * ch, sx = 13 * cw, dx = sx - .33 * R, dy = y - .40 * R, fx = dx + 5.5 * cw, fy = dy + .25 * ch, px = 81 * cw, py = y + .3 * ch, r = 2.7 * ch, ca = sm(.02, .28, u) * sm(.62, .56, u), be = sm(.28, .34, u), off = sm(.60, .57, u), ex = clamp01((u - .47) / .40);
+    double y = 7 * ch, R = 4.55 * ch, sx = 82 * cw, dx = sx - .33 * R, dy = y - .40 * R, fx = dx - 3.4 * cw, fy = dy + .15 * ch, px = 14 * cw, py = y + .3 * ch, r = 2.7 * ch, ca = sm(.02, .28, u) * sm(.62, .56, u), be = sm(.28, .34, u), off = sm(.60, .57, u), ex = clamp01((u - .47) / .40);
     cielo(0, 2 * ch, W, 10 * ch, 120); stazione(0, sx, y, R, ca, out);
     for (int k = 0; k < 8; k++) { double a = k * .7854 + .3; seg(dx + .27 * R * cos(a), dy + .27 * R * sin(a), fx, fy, 3, .8, ca, 1, fr(u * 24)); }
-    if (be > 0 && off > 0) for (int i = 0; i < 1500; i++) { double q = fr(hs(i) + u * 8), j = hs(i + 5000) - .5; if (q < be) out(fx + (px - r * .6 - fx) * q, fy + (py - fy) * q + j * (4 + 3 * sin(tau * 12)), .95, off * (1 - fabs(j)), fabs(j) > .25); }
+    if (be > 0 && off > 0) for (int i = 0; i < 1500; i++) { double q = fr(hs(i) + u * 8), j = hs(i + 5000) - .5; if (q < be) out(fx + (px + r * .85 - fx) * q, fy + (py - fy) * q + j * (4 + 3 * sin(tau * 12)), .95, off * (1 - fabs(j)), fabs(j) > .25); }
     if (ca > 0) for (int i = 0; i < 160; i++) { double a = 6.28 * hs(i), q = pow(hs(i + 90), 2) * 9; out(fx + q * cos(a), fy + q * sin(a), .9, ca * (1.1 - q / 9), 1); }
     double back = u > .9 ? sm(.90, 1, u) : 0;
     for (int i = 0; i < 5200; i++) { double a = 6.28 * hs(i), q = sqrt(hs(i + 9000)), x = q * cos(a), yy = q * sin(a), z = sqrt(max(0., 1 - q * q)), land = sm(-.1, .25, sin((atan2(x, z) + .6) * 3 + 2 * sin(yy * 4)) * cos(yy * 3.7)), l = (.14 + .75 * land) * max(.10, x * -.5 - yy * .5 + z * .7);
