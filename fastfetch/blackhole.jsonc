@@ -1,0 +1,22 @@
+// dati per le scene del buco nero: li impagina blackhole-term
+{
+  "logo": null,
+  "display": { "separator": "=", "disableLinewrap": true, "showErrors": false },
+  "modules": [
+    { "type": "os", "key": "os", "format": "{name}|{arch}" },
+    { "type": "kernel", "key": "kernel", "format": "{release}" },
+    { "type": "shell", "key": "shell", "format": "{pretty-name} {version}" },
+    { "type": "terminal", "key": "term", "format": "{pretty-name} {version}" },
+    { "type": "wm", "key": "wm", "format": "{pretty-name} {version}" },
+    { "type": "display", "key": "display", "format": "{width}x{height} @ {refresh-rate}Hz" },
+    { "type": "cpu", "key": "cpu", "format": "{name}|{cores-physical}|{freq-max}" },
+    { "type": "gpu", "key": "gpu", "hideType": "integrated", "format": "{name}" },
+    { "type": "memory", "key": "mem", "format": "{used}|{total}|{percentage}" },
+    { "type": "swap", "key": "swap", "format": "{used}|{total}" },
+    { "type": "disk", "key": "disk", "folders": "/", "format": "{size-used}|{size-total}|{size-percentage}" },
+    { "type": "battery", "key": "bat", "format": "{capacity}|{status}" },
+    { "type": "uptime", "key": "up", "format": "{days}|{hours}|{minutes}" },
+    { "type": "packages", "key": "pkg", "format": "{all}" },
+    { "type": "media", "key": "song", "format": "{artist} - {title}" }
+  ]
+}
