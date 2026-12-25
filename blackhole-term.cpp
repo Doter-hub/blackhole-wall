@@ -1,7 +1,7 @@
-// Il "fastfetch" del buco nero (kitty): tre scene a puntini con le informazioni del sistema.
+// Il "fastfetch" a tema (kitty): scene a puntini, quattro per ogni sfondo, con le informazioni del sistema.
 //   blackhole-term            scena con animazione (un tasto qualsiasi la salta)
 //   blackhole-term --plain    solo testo
-// BH_SCENE=0..2  0 singolarita', 1 sistema binario, 2 orizzonte.  BH_INFO: dati gia' letti da fastfetch.
+// BH_THEME=0..3 (buco nero, morte nera, luna, vortice), BH_SCENE=0..3: vedi NOMI in temi.h.  BH_INFO: dati gia' letti da fastfetch.
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include <fontconfig/fontconfig.h>
@@ -161,21 +161,22 @@ static string paint(const Text &t) { string s = STY[t.st]; int m = 0; for (wchar
 
 struct Region { int r, c, rows, cols; bool anim; };      // riquadri di celle: quelli animati li fa girare kitty
 struct Scene { int rows, cols; vector<Region> reg; };
-static double cw, ch;
+static double cw, ch; static int sid = 0;               // sid: tema * 4 + scena
+#include "temi.h"
 
 static Scene layout(int cols) {
   Scene S; string song = get("song").empty() ? "" : "♪ " + get("song"); bool big = cols >= WIDE;
   string mem = get("mem") + " / " + get("mem", 1), dsk = get("disk") + " / " + get("disk", 1); double pm = pct("mem", 2), pd = pct("disk", 2), pb = pct("bat", 0);
   string bat = get("bat", 1); bat = bat.find("Discharging") != string::npos ? "a batteria" : bat.find("Charging") != string::npos ? "in carica" : "alla corrente";
   if (!big) {                                            // finestra stretta: elenco, con il buco nero se c'e' posto
-    static const char *N[3] = {"SINGOLARITÀ", "SISTEMA BINARIO", "ORIZZONTE DEGLI EVENTI"};
-    int c = cols >= 66 ? cols - 40 : 0, w = min(39, cols - c - 1), r = 1; add(r++, c, N[scene], 2, w); r++;
+    int c = cols >= 66 ? cols - 40 : 0, w = min(39, cols - c - 1), r = 1; add(r++, c, NOMI[sid], 2, w); r++;
     auto kv = [&](const char *k, const string &v) { if (v.empty() || v == " / ") return; add(r, c, k, 0); add(r++, c + 10, v, 1, w - 10); };
     kv("sistema", get("os")); kv("kernel", get("kernel")); kv("shell", get("shell")); r++;
-    kv("massa", bar(pm) + " " + perc(pm)); kv("disco", bar(pd) + " " + perc(pd)); if (!get("bat").empty()) kv("energia", bar(pb) + " " + perc(pb)); r++;
-    kv("orbita", up()); kv("onda", song);
+    kv(sid > 3 ? "memoria" : "massa", bar(pm) + " " + perc(pm)); kv("disco", bar(pd) + " " + perc(pd)); if (!get("bat").empty()) kv("energia", bar(pb) + " " + perc(pb)); r++;
+    kv(sid > 3 ? "acceso da" : "orbita", up()); kv(sid > 3 ? "musica" : "onda", song);
     S.rows = r + 1; S.cols = cols; if (c) S.reg = {{0, 0, S.rows, c - 2, true}}; return S;
   }
+  if (sid > 2) return layoutTema(sid);
   S.cols = WIDE;
   if (scene == 0) {
     S.rows = 16; addC(0, 48, spaced("SINGOLARITÀ"), 2);
@@ -206,7 +207,8 @@ static Scene layout(int cols) {
 
 // ---- disegno della scena al tempo t: out(x, y, grandezza, luce, tinta) in pixel
 template <class F> static void emit(const Scene &S, double t, F out) {
-  double W = S.cols * cw, H = S.rows * ch, tau = 2 * M_PI * t / LOOP; auto fr = [](double x) { return x - floor(x); };
+  if (sid > 2) { emitTema(sid, S, t, out); return; }
+  double W = S.cols * cw, H = S.rows * ch, tau = 2 * M_PI * t / LOOP;
   if (S.cols < WIDE) {
     if (S.reg.empty()) return;
     double w = S.reg[0].cols * cw, p = min(w / 68, H / 2 / (scene == 2 ? 25. : 20.)), y = H * (scene == 2 ? .5 : .56);
@@ -276,10 +278,31 @@ static vector<Grain> grains() {                          // i puntini che compon
   FT_Done_Face(face); FT_Done_FreeType(lib); return G;
 }
 
+// BH_FILM=file: senza terminale, scrive un giro intero di fotogrammi (larghezza, altezza, numero, poi RGB) per le demo; con BH_HANDOFF anche i puntini
+static void film(const char *path) {
+  cw = 11; ch = 23; Scene S = layout(getenv("BH_COLS") ? atoi(getenv("BH_COLS")) : 200); if (sid < 4) makeHole();
+  int W = S.cols * cw, H = (S.rows + 1) * ch, N = LOOP * FPS; vector<uint8_t> txt((size_t)W * H * 3); vector<uint8_t> cov((size_t)W * H);
+  FcInit(); FT_Library lib; FT_Init_FreeType(&lib); FT_Face fc[2] = {};
+  for (int b = 0; b < 2; b++) { FcPattern *p = FcNameParse((const FcChar8 *)(string(FONT) + (b ? ":bold" : "")).c_str()); FcConfigSubstitute(0, p, FcMatchPattern); FcDefaultSubstitute(p); FcResult rs; FcPattern *m = FcFontMatch(0, p, &rs); FcChar8 *file = 0;
+    if (!m || FcPatternGetString(m, FC_FILE, 0, &file) != FcResultMatch || FT_New_Face(lib, (char *)file, 0, &fc[b])) return; FT_Set_Char_Size(fc[b], 0, 19.2 * 64 * .97, 72, 72); }
+  for (auto &t : T) { int c = t.c; FT_Face f = fc[t.st == 2]; for (wchar_t w : t.w) { uint32_t col = w == L'▰' ? 0xa99cff : w == L'▱' ? 0x4a4a54 : t.st == 0 ? 0x80808c : t.st == 1 ? 0xd8d6d0 : 0xffffff;
+    if (!FT_Load_Char(f, w, FT_LOAD_RENDER)) { auto *g = f->glyph; int x0 = c * cw + g->bitmap_left, y0 = t.r * ch + 17 - g->bitmap_top; for (int y = 0; y < (int)g->bitmap.rows; y++) for (int x = 0; x < (int)g->bitmap.width; x++) { int X = x0 + x, Y = y0 + y; if (X < 0 || Y < 0 || X >= W || Y >= H) continue; size_t q = (size_t)Y * W + X; cov[q] = max(cov[q], g->bitmap.buffer[y * g->bitmap.pitch + x]); for (int k = 0; k < 3; k++) txt[q * 3 + k] = col >> (16 - 8 * k); } }
+    c += max(0, wcwidth(w)); } }
+  FILE *f = fopen(path, "wb"); if (!f) return; int hd[3] = {W, H, N}; fwrite(hd, 4, 3, f); vector<uint8_t> o((size_t)W * H * 3); const int C[2][3] = {{242, 239, 232}, {169, 156, 255}}, B[3] = {4, 4, 5};
+  for (int i = 0; i < N; i++) { Img m(W, H); emit(S, i / (double)FPS, [&](double x, double y, double s, double l, int c) { m.dot(x, y, s, l, c); });
+    for (size_t q = 0; q < cov.size(); q++) for (int k = 0; k < 3; k++) { int v = B[k] + (C[m.c[q]][k] - B[k]) * m.a[q] / 255; o[q * 3 + k] = v + (txt[q * 3 + k] - v) * cov[q] / 255; } fwrite(o.data(), 1, o.size(), f); }
+  fclose(f);
+  if (const char *ho = getenv("BH_HANDOFF")) if ((f = fopen(ho, "wb"))) { float h[2] = {0, 0}; fwrite(h, 4, 2, f); auto put1 = [&](double x, double y, double k, double row) { float q[4] = {(float)x, (float)y, (float)k, (float)row}; fwrite(q, 4, 4, f); };
+    for (auto &g : grains()) put1(g.x, g.y, g.k, g.row / (double)S.rows);
+    int i = 0; emit(S, 0, [&](double x, double y, double, double l, int c) { if (c < 2 && l > .12 && i++ % 2 == 0) put1(x, y, min(1., l), -1); }); fclose(f); }
+}
+
 int main(int argc, char **argv) {
   if (!setlocale(LC_CTYPE, "") || MB_CUR_MAX < 2) setlocale(LC_CTYPE, "C.UTF-8");
-  if (const char *sc = getenv("BH_SCENE")) scene = max(0, min(2, atoi(sc)));
+  if (const char *sc = getenv("BH_SCENE")) scene = max(0, min(3, atoi(sc)));
+  if (const char *th = getenv("BH_THEME")) sid = max(0, min(3, atoi(th))) * 4; sid += scene; if (sid > 2) scene = 0;
   readInfo(); readLoad(); if (info.empty()) return 0;
+  if (const char *fm = getenv("BH_FILM")) { film(fm); return 0; }
   const char *term = getenv("TERM"); winsize ws{}, w2{};
   bool ok = argc < 2 && isatty(0) && isatty(1) && term && !strcmp(term, "xterm-kitty") && !getenv("SSH_CONNECTION") && !getenv("TMUX");
   if (ok) for (int i = 0, same = 0; i < 25 && same < 4; i++) {          // la finestra si sta ancora aprendo: aspetta la misura definitiva
@@ -296,7 +319,7 @@ int main(int argc, char **argv) {
   signal(SIGWINCH, [](int) { winch = 1; });
   auto skip = [] { pollfd p{0, POLLIN, 0}; return stop_ || winch || poll(&p, 1, 0) > 0; };    // il tasto premuto resta per la shell
 
-  makeHole();
+  if (sid < 4) makeHole();
   int W = min<int>(ws.ws_xpixel, S.cols * cw), H = S.rows * ch; double px = max(.75, ch / 23);
   auto draw = [&](Img &m, double t, double k) { emit(S, t, [&](double x, double y, double s, double l, int c) { m.dot(x, y, px * s, k * l, c); }); };
   auto G = grains();

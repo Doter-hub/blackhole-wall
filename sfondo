@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# cambia sfondo; Super+Q e i fastfetch seguono quello attivo
+#   sfondo          uno a caso, diverso dall'ultimo (all'avvio lo chiama seraph-wall)
+#   sfondo 1..4     1 buco nero, 2 morte nera, 3 luna, 4 vortice
+N=(blackhole morte-nera luna vortice); D=~/.local/share/blackhole; P=~/Pictures/wallpapers
+case ${1:-} in
+  [1-4]) T=$(($1 - 1)) ;;
+  '') U=$(cat "$D/ultimo" 2>/dev/null); C=(); for i in 0 1 2 3; do [[ $i != "$U" && -s $P/${N[i]}.png ]] && C+=("$i"); done; T=${C[RANDOM % ${#C[@]}]:-0} ;;
+  *) echo "uso: sfondo [1-4]   1 buco nero, 2 morte nera, 3 luna, 4 vortice" >&2; exit 2 ;;
+esac
+echo "$T" > "$D/ultimo"; echo "$T" > "${XDG_RUNTIME_DIR:-/tmp}/blackhole-theme"
+exec ~/.local/bin/seraph-wall "$P/${N[T]}.png"

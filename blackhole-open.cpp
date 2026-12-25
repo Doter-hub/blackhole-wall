@@ -1,16 +1,22 @@
-// Super+Q: il buco nero dello sfondo si mette in moto e i suoi puntini costruiscono il terminale.
+// Super+Q: lo sfondo si mette in moto e i suoi puntini costruiscono il terminale.
+// Quattro sfondi (BH_THEME=0..3, altrimenti quello scritto da sfondo in $XDG_RUNTIME_DIR/blackhole-theme), quattro animazioni ciascuno.
 //   blackhole-open [opzioni per kitty]
-// Quattro animazioni, a caso e mai due volte la stessa di fila (BH_ANIM=0..3 per sceglierla):
+// Animazioni a caso e mai due volte la stessa di fila (BH_ANIM=0..3 per sceglierla). Buco nero:
 //   0 collasso: il disco viene risucchiato, il buco nero si riduce a un punto ed esplode
 //   1 fusione:  arriva un secondo buco nero, si girano attorno risucchiandosi, si fondono ed esplodono
 //   2 getti:    il buco nero divora il disco e spara due getti che ricadono a formare il terminale
 //   3 caduta:   ci si cade dentro, l'ombra inghiotte lo schermo e i puntini tornano a spirale da fuori
+// Morte Nera: 0 superlaser su un pianeta, 1 esplode il reattore, 2 spara contro lo schermo, 3 iperspazio
+// Luna:       0 si comprime tra le mani, 1 diventa sabbia, 2 lanciata verso di noi, 3 si srotola in un anello
+// Vortice:    0 risucchio, 1 corrente, 2 giroscopio, 3 tornado
 // Se l'animazione e' gia' in corso (Super+Q+Q) la interrompe: il terminale appare subito.
 // Due superfici: una sopra lo sfondo (sotto le finestre) e una sopra a tutto, trasparente, per i puntini in volo.
 // Il terminale vero si apre subito, coperto finche' i puntini non l'hanno composto: se questo programma muore, resta il terminale.
 #include <EGL/egl.h>
+#include <EGL/eglext.h>
 #include <GLES3/gl3.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <sys/file.h>
 #include <sys/socket.h>
@@ -31,8 +37,11 @@
 #include "viewporter.h"
 using namespace std;
 
-const double BOOM[4] = {1.35, 2.7, .95, 1.55};                    // quando esplode (secondi)
+const double BOOM[4][4] = {{1.35, 2.7, .95, 1.55}, {2.35, 1.75, 1.75, 1.6}, {1.5, 1.55, 1.7, 2.0}, {1.5, 1.35, 2.1, 2.0}};                    // quando esplode (secondi)
 const float FLY = .95, SPREAD = .4, REVEAL = .22, BACK = .5;  // volo dei puntini, scaglionamento, comparsa del terminale, ritorno dello sfondo
+// da dove arrivano i puntini in volo: 0 scoppio, 1 getti, 2 spirale da fuori, 3 dritti da fuori, 4 dall'oggetto che esplode, 5 anello, 6 dal basso, 7 correnti orizzontali, 8 tornado
+const int STYLE[4][4] = {{0, 0, 1, 2}, {0, 4, 3, 3}, {0, 6, 2, 5}, {0, 7, 0, 8}};
+static int theme = 0;
 static double clamp01(double x) { return min(1., max(0., x)); }
 static double smooth(double a, double b, double x) { x = clamp01((x - a) / (b - a)); return x * x * (3 - 2 * x); }
 
@@ -90,14 +99,16 @@ static void makeSurf(Surf &S, int layer) {
 // ---- disegno
 // R: >0 raggio sul disco, 0 stella fissa, -1 anello di luce (x,y dal centro). type: 0 puntino dello sfondo, 1 disco in moto, 2 in volo, 3 detriti, 4 lampo
 struct V { float R, f, x, y, size, a, hole, type, tx, ty, delay, seed; };
-static const char *VS = R"(#version 300 es
+static const char *HEAD = R"(#version 300 es
 precision highp float; precision highp int;
 layout(location=0) in vec4 p; layout(location=1) in vec4 q; layout(location=2) in vec4 g;
 uniform vec2 res; uniform vec3 map; uniform vec4 H[2];      // buchi neri: centro, scala, opacita'
-uniform vec4 win; uniform float spin, mixv, boom, scene, dust, eat, pull, sep, bend; uniform int mode, anim;
-out float al; out float rad; out float soft;
+uniform vec4 win; uniform float spin, mixv, boom, scene, dust, eat, pull, sep, bend; uniform int mode, anim, style; uniform float T, B; uniform vec2 O;
+out float al; out float rad; out float soft; out float tin;
 const float INC = 1.413716694, PPM = 40.; const vec2 C = vec2(1382.4, 848.);
 float ease(float x) { x = clamp(x, 0., 1.); return x*x*x*(x*(6.*x - 15.) + 10.); }
+float ss(float a, float b, float x) { x = clamp((x - a)/(b - a), 0., 1.); return x*x*(3. - 2.*x); }
+mat2 rot(float a) { float c = cos(a), s = sin(a); return mat2(c, s, -s, c); }
 float h1(float n) { return fract(sin(n*127.1)*43758.5453); }
 vec2 disc(float r, float f, float r0, out float lum) {
   float ca = 1. - (1. - sin(INC)*cos(f))*(1. - 2./r), b = r*sqrt(max(0., 1. - ca*ca))/sqrt(1. - 2./r);
@@ -106,9 +117,9 @@ vec2 disc(float r, float f, float r0, out float lum) {
   lum = 11.*pow(r0/9., -1.9)*(1. - sqrt(5.6/r0))/pow(z, 4.)*pow(1. - clamp((r0 - 8.)/38., 0., 1.), 1.5);
   return vec2(P.x, -P.y)*PPM;
 }
-void main() {
-  vec2 P; al = 0.; soft = 0.; float size = q.x; int h = int(q.z + .5), ty = int(q.w + .5);
-  if (ty < 2) {
+)";
+// ---- le scene: ogni sfondo muove i suoi puntini. ty 0: puntino dello sfondo (p = u,v,x,y), ty 1: comparsa (h = quale)
+static const char *SCENE[4] = {R"(void scena(int h, int ty, inout vec2 P, inout float size) {
     if (p.x > 0.) {                                          // disco: chi e' vicino cade per primo, girando sempre piu' in fretta
       float lum, k = clamp(eat*1.7 - (p.x - 6.)/40.*.7, 0., 1.), r = max(3.2, p.x*(1. - k*k));
       vec2 D = disc(r, p.y - 25./p.x*spin - 7.*k*k, p.x, lum);
@@ -130,30 +141,167 @@ void main() {
       float k = clamp(pull*1.8 - length(P - H[0].xy)/1700.*.8, 0., 1.); P = mix(P, H[0].xy, k*k*k); al *= 1. - smoothstep(.85, 1., k);
     }
     for (int i = 0; i < 2; i++) if ((i != h || p.x == 0.) && bend > 0. && H[i].w > .5 && length(P - H[i].xy) < 205.*H[i].z) al = 0.;   // dietro all'ombra non si vede
-    al *= scene; if (anim == 3) size *= min(2.2, pow(max(H[0].z, 1.), .4));
-  } else {
-    float a = 6.2831853*h1(g.w), b = h1(g.w + 7.3), x = boom; vec2 dir = vec2(cos(a), sin(a)), O = H[0].xy;
-    if (anim == 2) {                                         // getti: verso l'alto e il basso, per un po' di tempo
+    if (anim == 3) size *= min(2.2, pow(max(H[0].z, 1.), .4));
+}
+)",
+R"(const vec2 DS = vec2(1800., 830.), DI = vec2(1635., 630.), PL = vec2(560., 930.);
+void scena(int h, int ty, inout vec2 P, inout float size) {
+  float x = clamp(T/B, 0., 1.), n = h1(p.z*.37 + p.w*1.7), late = max(boom, 0.); P = p.zw;
+  vec2 F = anim == 2 ? mix(DI, vec2(1280., 800.), ss(0., .7, x)) : DI + vec2(-62., 22.);
+  float zo = anim == 2 ? 1. + 1.5*ss(0., .8, x) : 1.;
+  if (ty == 0) {
+    al = q.y; bool st = p.x < .5;
+    if (st) { al *= 1. + min(1., T)*.5*sin(T*6.*(.5 + n) + n*40.); P += vec2(-24., 4.)*ss(0., 1., T/2.5)*T; }
+    if (anim == 0) {
+      float kick = exp(-7.*max(0., T - 1.42))*step(1.42, T); if (!st) P += vec2(14., -5.)*kick + vec2(sin(T*90. + n*6.), cos(T*77.))*1.6*ss(.4, 1.3, T)*step(T, 1.42);
+      if (p.x > 1.5) al = min(1., al + .8*ss(.3, 1.35, T)*(1. - late));            // il piatto si carica
+    } else if (anim == 1 && !st) {                                          // crepe, lampi, poi tutto salta
+      vec2 d = (p.zw - DS)/500.; float cr = abs(sin(d.x*7. + 3.*sin(d.y*5.)) + sin(d.y*9. + 2.*sin(d.x*6.)));
+      float go = ss(.12, 1., x)*1.5 - length(d - vec2(.1, -.05)); float hot = ss(.22, .0, cr)*step(0., go);
+      al = max(al*(1. - .5*x), hot*(.6 + .4*sin(T*40. + n*9.))); tin = hot; size *= 1. + .8*hot;
+      P = DS + (p.zw - DS)*(1. - .05*x + .012*sin(T*50.)*x) + vec2(sin(T*83.), cos(T*71.))*7.*x*x;
+      if (boom >= 0.) al = 0.;
+    } else if (anim == 2) {
+      float w = st ? .25 : 1.; P = mix(P, F + (P - DI)*zo, w); size *= mix(1., min(1.6, zo), w); if (p.x > 1.5) al = min(1., al + ss(.2, .8, x));
+      P += vec2(sin(T*97. + n), cos(T*81.))*5.*ss(.5, .9, x);
+    } else if (anim == 3) {
+      vec2 c = vec2(1280., 800.); float k = ss(.50, .97, x);
+      if (st) { P = c + (P - c)*(1. + 5.*pow(x, 4.)); al *= 1. - ss(.5, .7, x); }
+      else { P = mix(P, c + (p.zw - DS)*.012, k*k*k); P += (P - c)*.10*sin(k*3.14); al *= 1. - ss(.92, 1., k); size *= 1. - .4*k; }
+    }
+    if (boom > 0. && anim != 1) {                                           // l'onda d'urto porta via tutto
+      vec2 d = P - O; float l = length(d) + 1., w = max(0., boom*2600. - l*.8); P += d/l*w*(.5 + n); al *= exp(-w/420.);
+    }
+  } else if (h == 0) {                                                      // il pianeta
+    if (anim == 0 && boom < 0.) {
+      float s = sqrt(p.x), a = p.y, r = 150.; vec2 d = s*vec2(cos(a), sin(a)); float z = sqrt(max(0., 1. - s*s));
+      float lon = atan(d.x, z) + T*.35, land = ss(-.1, .25, sin(lon*3. + 2.*sin(d.y*4.))*cos(d.y*3.7 + sin(lon*2.)));
+      float hit = ss(1.62, 2.3, T); P = PL + d*r*(1. + .05*hit*sin(T*60. + a*5.)) + vec2(sin(T*91.), cos(T*77.))*6.*hit;
+      al = ss(.05, .5, T)*(.12 + .75*land)*max(.08, dot(vec3(d.x, -d.y, z), normalize(vec3(.6, .5, .62)))) + hit*ss(.9, .2, length(P - PL - vec2(130., -50.))/r/1.7*(1.2 - hit)); tin = hit*.6;
+    }
+  } else if (h == 1) {                                                      // gli otto raggi che si uniscono
+    float i = floor(p.x*8.), a = i*.7854 + .3, s = p.y; vec2 rim = (anim == 2 ? F : DI) + vec2(cos(a), sin(a)*1.0)*128.*zo; vec2 A = anim == 2 ? F : F;
+    float on = anim == 0 ? ss(.45 + i*.05, .75 + i*.05, T) : ss(.25 + i*.03, .5 + i*.03, x), off = anim == 0 ? step(T, 2.1) : 1.;
+    if ((anim == 0 || anim == 2) && boom < 0.) { P = mix(rim, A, s) + (p.zw - .5)*4.*zo; al = step(s, on)*on*off*(.55 + .45*sin(s*40. - T*50.)); tin = 1.; }
+  } else if (h == 2) {                                                      // il raggio
+    if (anim == 0 && boom < 0.) {
+      float s = p.x, on = ss(1.38, 1.60, T); vec2 d = PL - F, u = normalize(d); float wd = (5. + 9.*on)*(1. + .25*sin(T*70.)); 
+      s = fract(s + T*2.5); P = F + d*s + vec2(-u.y, u.x)*(p.z - .5)*wd*(p.w*.8 + .2)*2.; al = step(s, on)*step(1.38, T)*(1. - .5*abs(p.z - .5)); tin = ss(.12, .5, abs(p.z - .5)); size *= 1.25;
+    } else if (anim == 2 && boom < .25) {                                   // verso di noi: riempie lo schermo
+      float on = ss(.70, 1., x), a = p.y*6.2831853, s = fract(p.x + T*3.); float r = (20. + 2100.*pow(s, 1.6))*on; P = F + vec2(cos(a), sin(a))*r; al = step(.70, x)*(1. - s*.35)*(1. - ss(0., .25, boom)); tin = ss(0., .5, s); size *= 1. + 1.6*s;
+    }
+  } else if (h == 3) {                                                      // bagliore, scintille
+    float a = p.y*6.2831853, r = sqrt(p.x);
+    if (anim == 0 && boom < 0.) { float c = ss(.8, 1.4, T)*step(T, 2.15); P = F + vec2(cos(a), sin(a))*r*r*(24. + 26.*c)*(1. + .2*sin(T*60.)); al = c*(1.1 - r); tin = r; }
+    else if (anim == 2 && boom < 0.) { float c = ss(.35, .75, x); P = F + vec2(cos(a), sin(a))*r*r*(30. + 90.*c); al = c*(1.1 - r); tin = r; }
+    else if (anim == 1 && boom < 0.) {                                      // piccole esplosioni sulla superficie
+      float i = floor(p.z*14.), t0 = .25 + .062*i, e = (x - t0)/.16; vec2 c = DS + vec2(h1(i + 2.) - .5, h1(i + 5.) - .5)*640.; if (e > 0. && e < 1.) { P = c + vec2(cos(a), sin(a))*r*95.*(1. - pow(1. - e, 3.)); al = (1. - e); tin = e; }
+    }
+  } else if (h == 4 && anim == 3) {                                         // stelle che si allungano
+    vec2 c = vec2(1280., 800.), d = normalize(p.zw - c); float lag = p.x, k = pow(x, 2.2), l = log(length(p.zw - c)/18.), sp = .6 + .6*p.y;   // chi esce dallo schermo rinasce al centro
+    float r = 18.*exp(mod(l + 7.*k*sp, 4.6) - lag*.55*ss(.08, .7, x)); P = c + d*r*(1. + max(boom, 0.)*3.);
+    al = ss(.0, .25, x)*(1. - .75*lag)*(.4 + .6*p.y)*ss(18., 90., r)*(boom > 0. ? exp(-boom*5.) : 1.); size *= 1. + .5*r/1400.; tin = lag*.7;
+  }
+}
+)",
+R"(const vec2 MO = vec2(1052., 769.); const float MR = 295.;
+void scena(int h, int ty, inout vec2 P, inout float size) {
+  if (ty > 0) return;
+  float x = clamp(T/B, 0., 1.), n = h1(p.z*.37 + p.w*1.7), n2 = h1(p.z*1.3 + p.w*.71); P = p.zw; al = q.y;
+  bool moon = p.x > .5 && p.x < 1.5, hand = p.x > 1.5; float side = p.y*2. - 1.; vec2 d = P - MO; float l = length(d) + 1.;
+  float br = ss(0., .6, T);
+  if (!moon && !hand) { al *= 1. + .4*br*sin(T*5.*(.5 + n) + n*40.); }
+  if (anim == 0) {                                                          // compressa fino a un punto
+    float k = pow(x, 1.7);
+    if (moon) { P = MO + rot(k*5.)*d*(1. - .985*ss(0., 1., k)); al = min(1., al*(1. + 2.5*k)); size *= 1. - .25*k; tin = k*.8; }
+    else if (hand) P += vec2(-side*95., -45.)*ss(.05, .9, x) + vec2(sin(T*70. + n), cos(T*63.))*3.*k;
+    else { float f = clamp(k*1.7 - l/1500., 0., 1.); P = MO + rot(f*2.)*d*(1. - f*f); al *= 1. - ss(.8, 1., f); }
+    if (moon && boom >= 0.) al = 0.;
+  } else if (anim == 1) {                                                   // sabbia: cola tra le dita, dal basso verso l'alto
+    float t0 = .10 + (1. - (d.y/MR*.5 + .5))*.62 + .16*n, e = max(0., T - t0);
+    if (moon) { float g = e*e*1500.; P += vec2((n - .5)*90.*e + sin(e*9. + n*30.)*10.*min(1., e*3.) - d.x*.35*min(1., e*1.6), g); float fl = 1540. + 46.*n2 - 90.*exp(-pow((P.x - MO.x)/260., 2.))*ss(.4, 1.5, T); if (P.y > fl) { P.y = fl; P.x += (n2 - .5)*560.*min(1., (g - (fl - p.w))/500.); } al = min(1., al*1.15); }
+    else if (hand) P += vec2(side*8., 5.)*ss(.2, 1., x);
+  } else if (anim == 2) {                                                   // lancio: le mani scendono, lei ci viene addosso
+    float up = sin(min(1., x/.42)*1.5708), z = ss(.38, 1., x); float s = 1. + 9.*z*z*z; vec2 c = mix(MO - vec2(0., 330.*up), vec2(1280., 800.), z);
+    if (moon) { P = c + rot(x*1.4)*d*s; size *= min(5., pow(s, .72)); }
+    else if (hand) { P += vec2(side*60.*x, -70.*sin(min(1., x/.3)*3.1416) + 1300.*pow(max(0., x - .25), 1.6)); }
+    else { P = vec2(1280., 800.) + (P - vec2(1280., 800.))*(1. + .6*z*z); if (l < 700.) al *= 1. - ss(.05, .35, x); }
+    if (!moon && length(P - c) < MR*s*.99) al = 0.;
+  } else {                                                                  // si srotola e diventa un anello
+    float t0 = .12 + .5*(d.x/MR*.5 + .5) + .1*n, e = ss(t0, t0 + .75, T);
+    if (moon) {
+      float r = 470. + 430.*n2*n2, a = atan(d.y, d.x) + 5.*T*T*.55*(700./r) + n*6.2831853*e; vec2 R = rot(-.32)*vec2(cos(a)*r, sin(a)*r*.30);
+      P = mix(MO + rot(T*T*.8)*d, MO + R, e); al = mix(al, .35 + .65*(sin(a)*.5 + .5), e); tin = e*step(.86, n);
+      if (e > .6 && sin(a) < 0. && length(P - MO) < 40.) al = 0.;
+    } else if (hand) { P += vec2(side*120., 120.)*x*x; al *= 1. - .55*x; }
+    else { P = MO + rot(.25*x*x*(600./(l + 200.)))*d; }
+  }
+  if (boom > 0.) {
+    if (moon && anim > 1) { al = 0.; if (anim == 2) { P = O + (P - O)*(1. + 2.*boom); al = q.y*exp(-boom*7.); } }
+    else if (!(moon && anim == 1)) { vec2 e = P - O; float m = length(e) + 1., w = max(0., boom*2300. - m*.7); if (anim == 1) w *= .15; P += e/m*w*(.5 + n); al *= exp(-w/420.)*(anim == 1 ? exp(-boom*3.) : 1.); }
+    else al *= exp(-max(0., boom - n*.5)*9.);
+  }
+}
+)",
+R"(const vec2 VC = vec2(1280., 800.);
+// p = raggio, angolo, quanti trattini uguali sull'orbita, posizione lungo il trattino; q.x grandezza, q.y luce, g.x sorte, g.y scarto verticale
+void scena(int h, int ty, inout vec2 P, inout float size) {
+  float x = clamp(T/B, 0., 1.), n = g.x, late = max(boom, 0.), lag = p.w, spd = 6.2831853/p.z/4.;
+  float ph = p.y + spd*T + spd*ss(0., 1., x)*T*T*(anim == 1 ? .6 : 2.2), a = ph - lag*46./p.x*(1. + 1.2*x);
+  vec2 E = rot(-.21)*vec2(cos(a)*p.x, sin(a)*p.x*.40 + g.y); float lum = .10 + .90*pow(.5 + .5*sin(a + .55), 1.5); P = VC + E; al = q.y*lum;
+  if (anim == 0) {
+    float k = clamp(pow(x, 1.5)*1.45 - n*.45, 0., 1.); P = VC + rot(k*k*5.)*E*(1. - k*k*.995); al = min(1., al + k*.8)*(1. - ss(.9, 1., k)*step(x, .95)); tin = k*.8;
+    if (boom >= 0.) al = 0.;
+  } else if (anim == 1) {                                                   // il vortice si distende in correnti
+    float e = ss(.08 + .3*n, .6 + .3*n, x), row = (h1(n*91.3) *1.1 - .05)*1600., v = 900. + 1500.*h1(n*37.1); vec2 S = vec2(mod(P.x + n*900. + v*T*T*.8, 3000.) - 220. - lag*(46. + 170.*e), row + sin(T*3. + n*20. + lag*.6)*6.);
+    P = mix(P, S, e); al = mix(al, q.y*(.6 + .6*h1(n*17.)), e)*(1. - .4*lag*e); tin = e*step(.85, n);
+    if (boom > 0.) { P.x += boom*2400.; al *= exp(-boom*3.5); }
+  } else if (anim == 2) {                                                   // tre anelli su tre assi, come un giroscopio
+    float i = floor(n*3.), e = ss(.05, .45, x), R = 330. + 150.*i + (p.x - 700.)*.06, c = ss(.80, 1., x); a = p.y + (2.6 + i)*T*(i == 1. ? -1. : 1.) - lag*36./R;
+    vec3 v = vec3(cos(a), sin(a), g.y/500.)*R; float w1 = 1.1 + T*(1.7 + .6*i) + i*2.1, w2 = .5 + T*(1.2 - .5*i) + i; v.yz = rot(w1)*v.yz; v.xz = rot(w2)*v.xz; float pz = v.z/R;
+    vec2 S = VC + v.xy*(1200./(1200. - v.z*.5))*(1. - c*c*.99); P = mix(P, S, e); al = mix(al, q.y*(.42 + .5*pz), e); size *= 1. + .3*pz*e; tin = e*(i == 1. ? 1. : 0.); if (boom >= 0.) al = 0.;
+  } else {                                                                  // tornado
+    float e = ss(.05 + .25*n, .55 + .25*n, x), hh = pow(h1(n*53.7), .8), r = 26. + 620.*pow(hh, 1.7) + 60.*(p.x/900. - .7); a = p.y + (5. + 9.*(1. - hh))*T - lag*42./(r + 60.);
+    vec2 c = VC + vec2(150.*sin(T*1.8 + hh*2.6)*(1. - .5*hh), 690. - 1390.*hh); vec2 S = c + vec2(cos(a)*r, sin(a)*r*.24); P = mix(P, S, e); al = mix(al, q.y*(.30 + .7*(sin(a)*.5 + .5)), e); tin = e*step(.88, n);
+    if (boom > 0.) { P += normalize(P - vec2(c.x, P.y - 1.))*vec2(1500., 200.)*boom; al *= exp(-boom*5.); }
+  }
+}
+)"};
+static const char *FLYS = R"(void main() {
+  vec2 P = vec2(0.); al = 0.; soft = 0.; tin = 0.; float size = q.x; int h = int(q.z + .5), ty = int(q.w + .5);
+  if (ty < 2) { scena(h, ty, P, size); al *= scene; }
+  else {
+    float a = 6.2831853*h1(g.w), b = h1(g.w + 7.3), x = boom; vec2 dir = vec2(cos(a), sin(a));
+    if (style == 1) {                                         // getti: verso l'alto e il basso, per un po' di tempo
       x -= h1(g.w + 3.1)*.45; float sg = h1(g.w + 5.7) < .5 ? -1. : 1.;
       dir = vec2((h1(g.w + 9.9) - .5)*.34 + .07*sin(b*20. + boom*9.), sg);
     }
-    if (ty == 4) { P = O; soft = 1.; size = 520.; al = anim == 2 ? .5*exp(-5.*max(boom, 0.)) : .95*exp(-8.*max(boom, 0.)); if (boom < 0.) al = 0.; }
+    if (ty == 4) { P = O; soft = 1.; size = 520.; al = style == 1 ? .5*exp(-5.*max(boom, 0.)) : .95*exp(-8.*max(boom, 0.)); if (boom < 0. || style == 7 || style == 6) al = 0.; }
     else if (x > 0.) {
       float go = 1. - exp(-4.2*x);
       if (ty == 3) {                                         // detriti: un terzo forma l'onda d'urto
-        float sp = anim == 3 ? 200. + 2600.*b : anim == 2 ? 300. + 1100.*b : (b < .33 ? 1500. + 40.*h1(g.w + 2.) : 250. + 1700.*b*b);
-        P = O + dir*sp*go; al = q.y*exp(-2.6*x)*dust;
+        float sp = style == 2 ? 200. + 2600.*b : style == 1 ? 300. + 1100.*b : (b < .33 ? 1500. + 40.*h1(g.w + 2.) : 250. + 1700.*b*b);
+        if (style == 7) { P = vec2(-1500.*(b + h1(g.w + 5.1)) - 60. + 4600.*boom, 1600.*h1(g.w + 2.)); al = q.y*.8*exp(-1.6*x)*dust; } else {
+        vec2 dd = dir; if (style == 4 && b < .45) dd = rot(-.12)*vec2(dir.x, dir.y*.16)*1.25, sp = 1500. + 60.*h1(g.w + 2.); if (style == 6) dd.y = -abs(dd.y)*.6, sp *= .5;
+        P = O + (style == 6 ? vec2(0., 780.) : vec2(0.)) + dd*sp*go; al = q.y*exp(-2.6*x)*dust; tin = b < .33 ? .6 : 0.; }
       } else {
-        P = O + dir*(anim == 2 ? 250. + 750.*b : 160. + 900.*sqrt(b))*go;
+        P = O + dir*(style == 1 ? 250. + 750.*b : 160. + 900.*sqrt(b))*go;
         float e = ease((boom - g.z)/0.95); vec2 G = g.xy;
         if (p.x > 0.) {                                      // cornice: i puntini scorrono lungo il bordo
           float s = mod(p.y + boom*(260. + 240.*h1(g.w + 4.4)), 2.*(win.z + win.w)); vec2 j = (vec2(h1(g.w + 1.7), h1(g.w + 2.9)) - .5)*3.;
           G = win.xy + j + (s < win.z ? vec2(s, 0.) : s < win.z + win.w ? vec2(win.z, s - win.z) : s < 2.*win.z + win.w ? vec2(2.*win.z + win.w - s, win.w) : vec2(0., 2.*(win.z + win.w) - s));
         }
-        if (anim == 3) { float w = a - 1.6*boom; P = O + vec2(cos(w), sin(w))*(1750. + 500.*b)*(1. - .25*go); }
-        vec2 T = (G - map.xy)/map.z, d = T - P;
-        P += d*e + vec2(-d.y, d.x)*.22*sin(3.14159265*e);     // curva arrivando
-        al = mix(1., q.y, e)*dust; size = mix(size*1.2, 1.05/map.z, e);
+        if (style == 2) { float w = a - 1.6*boom; P = O + vec2(cos(w), sin(w))*(1750. + 500.*b)*(1. - .25*go); }
+        float cv = .22, dl = b*6.28;
+        if (style == 3) P = O + dir*(1750. + 500.*b)*(1. - .3*go), cv = .04;
+        else if (style == 4) { vec2 d0 = p.zw - O; P = p.zw + d0/(length(d0) + 40.)*(260. + 620.*b)*go; al = 1.; }
+        else if (style == 5) { float r = 470. + 430.*b*b, w = a + 9.*boom*(700./r); P = O + rot(-.32)*(vec2(cos(w), sin(w)*.30)*r*(1. + .35*go)); }
+        else if (style == 6) { float w = b + h1(g.w + 2.2) + h1(g.w + 3.3) - 1.5; P = vec2(O.x + w*620.*(1. + go*1.1), 1560. - 30.*h1(g.w + 1.) - go*1500.*pow(h1(g.w + 6.), 1.3)*exp(-w*w*1.2)); cv = .12; }
+        else if (style == 7) { P = vec2(G.x, G.y); P = (P - map.xy)/map.z - vec2(2700. + 900.*b, 0.); cv = 0.; }
+        else if (style == 8) { float hh = pow(b, .8), r = (26. + 620.*pow(hh, 1.7))*(1. + 1.1*go), w = a + (5. + 9.*(1. - hh))*(B + boom); P = O + vec2(150.*sin(B*1.8 + hh*2.6) + cos(w)*r, 690. - 1390.*hh + sin(w)*r*.24); }
+        vec2 Q = (G - map.xy)/map.z, d = Q - P;
+        P += d*e + vec2(-d.y, d.x)*cv*sin(3.14159265*e);     // curva arrivando
+        float a0 = style == 7 ? step(.001, e) : 1.; al = mix(1., q.y, e)*dust*a0; size = mix(size*1.2, 1.05/map.z, e); if (style != 1) tin = (1. - e)*step(.8, h1(g.w + 8.8));
       }
     }
   }
@@ -161,10 +309,11 @@ void main() {
   P = P*map.z + map.xy; rad = size*map.z; gl_PointSize = 2.*rad + 3.; gl_Position = vec4(P.x/res.x*2. - 1., 1. - P.y/res.y*2., 0., 1.);
 })";
 static const char *FS = R"(#version 300 es
-precision highp float; precision highp int; in float al; in float rad; in float soft; out vec4 o; const vec3 B = vec3(4., 4., 5.)/255., C = vec3(242., 239., 232.)/255.;
+precision highp float; precision highp int; in float al; in float rad; in float soft; in float tin; out vec4 o; const vec3 B = vec3(4., 4., 5.)/255.;
 uniform int mode;
 void main() {
   float k = al*clamp(rad + .5 - length(gl_PointCoord - .5)*(2.*rad + 3.), 0., 1.); if (soft > .5) k = al*pow(max(0., 1. - 2.*length(gl_PointCoord - .5)), 3.); if (k < .003) discard;
+  vec3 C = mix(vec3(242., 239., 232.), vec3(169., 156., 255.), clamp(tin, 0., 1.))/255.;
   o = mode == 1 ? vec4(C*k, k) : vec4(mix(B, C, k), 1.);
 })";
 static GLuint sh(GLenum t, const char *s) {
@@ -180,52 +329,85 @@ static void spawn() {                                   // SIGTERM (secondo Supe
   kid = p; sigprocmask(SIG_SETMASK, &old, 0);
 }
 
+static int lockFd = -1; static char **selfArgs;
+static void nomem(const char *why) {                     // memoria video finita (per esempio con un modello di IA caricato): riprova con il processore a mezza risoluzione, poi rinuncia e apre il terminale
+  if (getenv("BH_DEBUG")) fprintf(stderr, "blackhole-open: %s\n", why);
+  if (!kid && !getenv("BH_HALF")) { setenv("BH_HALF", "1", 1); setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1); setenv("__EGL_VENDOR_LIBRARY_FILENAMES", "/usr/share/glvnd/egl_vendor.d/50_mesa.json", 1); unsetenv("BH_HANDOFF"); close(lockFd); execv("/proc/self/exe", selfArgs); }
+  spawn(); if (hoPath) unlink(hoPath); _exit(0);
+}
+// dispatch con un limite di tempo: se il compositore non risponde non resta appeso
+static bool waitWl(wl_display *d, int ms) {
+  while (wl_display_prepare_read(d)) if (wl_display_dispatch_pending(d) < 0) return false; else return true;
+  wl_display_flush(d); pollfd p{wl_display_get_fd(d), POLLIN, 0}; int k; while ((k = poll(&p, 1, ms)) < 0 && errno == EINTR);
+  if (k <= 0) { wl_display_cancel_read(d); return false; } return wl_display_read_events(d) == 0 && wl_display_dispatch_pending(d) >= 0;
+}
+
 int main(int argc, char **argv) {
+  selfArgs = argv;
   string run = getenv("XDG_RUNTIME_DIR") ? getenv("XDG_RUNTIME_DIR") : "/tmp", home = getenv("HOME") ? getenv("HOME") : "";
+  if (const char *r = getenv("BH_RUN")) run = r;           // cartella diversa per le prove, cosi' non disturbano il Super+Q vero
   int lk = open((run + "/blackhole-open.lock").c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
   if (flock(lk, LOCK_EX | LOCK_NB)) {                    // gia' in corso: salta l'animazione, non aprire un altro terminale
     char b[32] = {}; for (int i = 0; i < 50 && pread(lk, b, 31, 0) <= 0; i++) usleep(2000);
     int p = atoi(b); if (p > 1) kill(p, SIGTERM); return 0;
   }
-  const char *sl = getenv("BH_SLOW"); double slow = sl ? max(1., atof(sl)) : 1;    // rallentatore, per registrare le demo
-  if (ftruncate(lk, 0)) {} dprintf(lk, "%d\n", getpid()); alarm(7 * slow);
+  lockFd = lk; const char *sl = getenv("BH_SLOW"); double slow = sl ? max(1., atof(sl)) : 1;    // rallentatore, per registrare le demo
+  // BH_FILM=file di blackhole-term: niente schermo, disegna i fotogrammi (RGB 2560x1600 a 60 al secondo, su stdout) per le demo. BH_WALL: sfondo in PPM
+  const char *film = getenv("BH_FILM"); const float FW[4] = {16, 64, 2528, 1520}; if (film) kid = -1;
+  if (ftruncate(lk, 0)) {} dprintf(lk, "%d\n", getpid()); alarm(film ? 0 : 7 * slow);
   int anim = -1; { string lp = run + "/blackhole-last"; FILE *l = fopen(lp.c_str(), "r"); int old = -1; if (l) { if (fscanf(l, "%d", &old) != 1) old = -1; fclose(l); }
     random_device rd; if (const char *a = getenv("BH_ANIM")) anim = clamp(atoi(a), 0, 3); else if (old < 0 || old > 3) anim = rd() % 4; else anim = (old + 1 + rd() % 3) % 4;
     if ((l = fopen(lp.c_str(), "w"))) { fprintf(l, "%d\n", anim); fclose(l); } }
+  { const char *e = getenv("BH_THEME"); FILE *l = e ? 0 : fopen((run + "/blackhole-theme").c_str(), "r"); if (e) theme = atoi(e); else if (l) { if (fscanf(l, "%d", &theme) != 1) theme = 0; fclose(l); } theme = clamp(theme, 0, 3); }
   string ho = run + "/blackhole-" + to_string(getpid()) + ".bin";
   // il terminale parte quando lo sfondo in movimento e' pronto; se qualcosa va storto (o si preme di nuovo Q) parte comunque
-  setenv("BH_HANDOFF", ho.c_str(), 1); setenv("BH_SCENE", to_string(anim == 3 ? 2 : anim == 2 ? random_device{}() % 3 : anim).c_str(), 1); vector<char *> args = {(char *)"kitty"}; for (int i = 1; i < argc; i++) args.push_back(argv[i]); args.push_back(0);
-  kargs = args.data(); hoPath = ho.c_str(); atexit(spawn); signal(SIGTERM, [](int) { spawn(); unlink(hoPath); _exit(0); });
+  if (film) ho = string(film) + ".ho";
+  setenv("BH_HANDOFF", ho.c_str(), 1); setenv("BH_SCENE", to_string(theme ? anim : anim == 3 ? 2 : anim == 2 ? 3 : anim).c_str(), 1); setenv("BH_THEME", to_string(theme).c_str(), 1); vector<char *> args = {(char *)"kitty"}; for (int i = 1; i < argc; i++) args.push_back(argv[i]); args.push_back(0);
+  kargs = args.data(); hoPath = ho.c_str(); atexit(spawn); signal(SIGTERM, [](int) { spawn(); unlink(hoPath); _exit(0); }); signal(SIGALRM, [](int) { spawn(); unlink(hoPath); _exit(0); });
   auto T0 = chrono::steady_clock::now(); auto since = [&] { return chrono::duration<double>(chrono::steady_clock::now() - T0).count(); };
   // puntini dello sfondo + disco in moto
-  vector<V> pts; FILE *f = fopen((home + "/.local/share/blackhole/dots.bin").c_str(), "rb"); if (!f || !findMon(getenv("BH_OUTPUT"))) return 0;
+  vector<V> pts; FILE *f = fopen((home + "/.local/share/blackhole/" + (const char *[]){"dots", "morte-nera", "luna", "vortice"}[theme] + ".bin").c_str(), "rb"); if (film) mon = {"film", 0, 0, 2560, 1600, 1.6}; if (!f || (!film && !findMon(getenv("BH_OUTPUT")))) return 0;
+  const float hs = getenv("BH_HALF") ? .5f : 1; mon.w *= hs; mon.h *= hs; mon.s *= hs;   // la superficie resta grande uguale, i pixel sono la meta'
   float d[6]; mt19937 g(5); auto R = [&] { return uniform_real_distribution<float>(0, 1)(g); };
   auto disc = [](double r, double a, double &X, double &Y) {
     const double I = 1.413716694; double ca = 1 - (1 - sin(I) * cos(a)) * (1 - 2 / r), b = r * sqrt(max(0., 1 - ca * ca)) / sqrt(1 - 2 / r), x = -sin(a), y = -cos(a) * cos(I), n = hypot(x, y) + 1e-6;
     X = 1382.4 + b * x / n * 40; Y = 848 - b * y / n * 40;
   };
-  while (fread(d, 4, 6, f) == 6) {
+  vector<pair<float, float>> body;                       // i punti dell'oggetto che esplode
+  if (theme == 3) { float e[8]; while (fread(e, 4, 8, f) == 8) pts.push_back({e[0], e[1], e[2], e[3], e[4], e[5], 0, 0, e[6], e[7], 0, 0}); }
+  else if (theme) while (fread(d, 4, 6, f) == 6) { pts.push_back({d[4], d[5], d[0], d[1], d[2], d[3], 0, 0, 0, 0, 0, 0}); if (d[4] > 0) body.push_back({d[0], d[1]}); }
+  else while (fread(d, 4, 6, f) == 6) {
     V v{d[4], d[5], d[0], d[1], d[2], d[3], 0, 0, 0, 0, 0, 0};
     if (d[4] > 0) { double X, Y; disc(d[4], d[5], X, Y); v.x = d[0] - X; v.y = d[1] - Y; }   // parte esattamente dov'e' nello sfondo
     else if (hypot(d[0] - 1382.4, d[1] - 848) < 262 && d[1] < 885) { v.R = -1; v.x = d[0] - 1382.4; v.y = d[1] - 848; }   // anello di luce
     pts.push_back(v);
   }
   fclose(f);
-  for (int i = 0; i < (anim == 1 ? 130000 : 90000); i++) pts.push_back({6 + 40 * powf(R(), 1.25f), 6.2831853f * R(), 0, 0, 1.0f + .45f * R(), .45f + .55f * R(), i < 90000 ? 0.f : 1.f, 1, 0, 0, 0, 0});
-  if (anim == 1) for (int i = 0; i < 260; i++) { float a = 3.1415927f * i / 259; pts.push_back({-1, 0, -210 * cosf(a), -210 * sinf(a), 1.3f, .8f, 1, 0, 0, 0, 0, 0}); }
+  if (!theme) for (int i = 0; i < (anim == 1 ? 130000 : 90000); i++) pts.push_back({6 + 40 * powf(R(), 1.25f), 6.2831853f * R(), 0, 0, 1.0f + .45f * R(), .45f + .55f * R(), i < 90000 ? 0.f : 1.f, 1, 0, 0, 0, 0});
+  if (!theme && anim == 1) for (int i = 0; i < 260; i++) { float a = 3.1415927f * i / 259; pts.push_back({-1, 0, -210 * cosf(a), -210 * sinf(a), 1.3f, .8f, 1, 0, 0, 0, 0, 0}); }
+  if (theme == 1) {                                      // pianeta, otto raggi, raggio, bagliori, stelle in corsa
+    auto ex = [&](int h, int n) { for (int i = 0; i < n; i++) pts.push_back({R(), h == 0 || h == 4 ? 6.2831853f * R() : R(), R(), R(), 1.f + .5f * R(), 1, (float)h, 1, 0, 0, 0, 0}); };
+    if (anim == 0) ex(0, 26000); if (anim == 0 || anim == 2) ex(1, 9000), ex(2, anim ? 30000 : 16000); if (anim < 3) ex(3, anim == 1 ? 16000 : 5000);
+    if (anim == 3) for (int i = 0; i < 1500; i++) { float a = 6.2831853f * R(), l = 25 + 900 * sqrtf(R()), b = R(); for (int k = 0; k < 40; k++) pts.push_back({(k + R()) / 40, b, 1280 + l * cosf(a), 800 + l * sinf(a), 1.f + .4f * b, 1, 4, 1, 0, 0, 0, 0}); }
+  }
+  const float OX[4][4] = {{0}, {560, 1800, 1280, 1280}, {1052, 1052, 1280, 1052}, {1280, 1280, 1280, 1280}}, OY[4][4] = {{0}, {930, 830, 800, 800}, {769, 769, 800, 769}, {800, 800, 800, 800}};
   size_t nScene = pts.size(), nFly = 0;
 
-  wl_display *dpy = wl_display_connect(0); if (!dpy) return 0;
-  wl_registry_add_listener(wl_display_get_registry(dpy), &regL, 0); wl_display_roundtrip(dpy); wl_display_roundtrip(dpy);
-  if (!comp || !shell || !vpr || !out_) return 0;
-  Surf lo, hi; makeSurf(lo, 1); makeSurf(hi, 3); while (!lo.ready || !hi.ready) if (wl_display_dispatch(dpy) < 0) return 0;
+  wl_display *dpy = 0; Surf lo, hi;
+  if (!film) {
+    dpy = wl_display_connect(0); if (!dpy) return 0;
+    wl_registry_add_listener(wl_display_get_registry(dpy), &regL, 0); wl_display_roundtrip(dpy); wl_display_roundtrip(dpy);
+    if (!comp || !shell || !vpr || !out_) return 0;
+    makeSurf(lo, 1); makeSurf(hi, 3); while (!lo.ready || !hi.ready) if (!waitWl(dpy, 900)) return 0;
+  }
   double tw = since();
-  EGLDisplay ed = eglGetDisplay((EGLNativeDisplayType)dpy); eglInitialize(ed, 0, 0); eglBindAPI(EGL_OPENGL_ES_API);
-  EGLint ca[] = {EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_NONE}, xa[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE}, nc;
+  EGLDisplay ed = film ? eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, 0) : eglGetDisplay((EGLNativeDisplayType)dpy); eglInitialize(ed, 0, 0); eglBindAPI(EGL_OPENGL_ES_API);
+  EGLint ca[] = {EGL_SURFACE_TYPE, film ? EGL_PBUFFER_BIT : EGL_WINDOW_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_NONE}, xa[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE}, nc;
   EGLConfig cfg; if (!eglChooseConfig(ed, ca, &cfg, 1, &nc) || nc < 1) return 0;
-  EGLContext cx = eglCreateContext(ed, cfg, EGL_NO_CONTEXT, xa); int W = mon.w, H = mon.h;
-  for (Surf *s : {&lo, &hi}) { s->w = wl_egl_window_create(s->s, W, H); s->e = eglCreateWindowSurface(ed, cfg, (EGLNativeWindowType)s->w, 0); eglMakeCurrent(ed, s->e, s->e, cx); eglSwapInterval(ed, 0); }
-  GLuint pr = glCreateProgram(); glAttachShader(pr, sh(GL_VERTEX_SHADER, VS)); glAttachShader(pr, sh(GL_FRAGMENT_SHADER, FS)); glLinkProgram(pr); GLint lok; glGetProgramiv(pr, GL_LINK_STATUS, &lok);
+  EGLContext cx = eglCreateContext(ed, cfg, EGL_NO_CONTEXT, xa); if (!cx) nomem("contesto"); int W = mon.w, H = mon.h;
+  if (film) { eglMakeCurrent(ed, EGL_NO_SURFACE, EGL_NO_SURFACE, cx); GLuint fb, rb; glGenFramebuffers(1, &fb); glBindFramebuffer(GL_FRAMEBUFFER, fb); glGenRenderbuffers(1, &rb); glBindRenderbuffer(GL_RENDERBUFFER, rb); glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, W, H); glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, rb); }
+  else for (Surf *s : {&lo, &hi}) { s->w = wl_egl_window_create(s->s, W, H); s->e = eglCreateWindowSurface(ed, cfg, (EGLNativeWindowType)s->w, 0); if (!s->e) nomem("superficie"); eglMakeCurrent(ed, s->e, s->e, cx); eglSwapInterval(ed, 0); }
+  GLuint pr = glCreateProgram(); glAttachShader(pr, sh(GL_VERTEX_SHADER, (string(HEAD) + SCENE[theme] + FLYS).c_str())); glAttachShader(pr, sh(GL_FRAGMENT_SHADER, FS)); glLinkProgram(pr); GLint lok; glGetProgramiv(pr, GL_LINK_STATUS, &lok);
   if (!lok) { char b[2000]; glGetProgramInfoLog(pr, 2000, 0, b); fprintf(stderr, "%s\n", b); return 0; }
   glUseProgram(pr);
   auto U = [&](const char *n) { return glGetUniformLocation(pr, n); };
@@ -237,15 +419,18 @@ int main(int argc, char **argv) {
   double tg = since(); T0 = chrono::steady_clock::now(); double t = 0, last = 0, spin = 0, start = -1, winT = -1; float win[4] = {}; bool haveWin = false;
   static bool ready; int frames = 0; static const wl_callback_listener cbL = {[](void *, wl_callback *c, uint32_t) { ready = true; wl_callback_destroy(c); }};
   double total = FLY + SPREAD;
+  vector<uint8_t> wall, tf, A, Z, O3; int th[3] = {}, nf = 0;
+  if (film) { size_t n = (size_t)W * H; A.resize(n * 4); Z.resize(n * 4); O3.resize(n * 3); wall.resize(n * 3); FILE *w = fopen(getenv("BH_WALL"), "rb"); int a, b, c; if (!w || fscanf(w, "P6 %d %d %d", &a, &b, &c) != 3 || fgetc(w) < 0 || fread(wall.data(), 1, n * 3, w) != n * 3) return 1; fclose(w);
+    w = fopen(film, "rb"); if (!w || fread(th, 4, 3, w) != 3) return 1; tf.resize((size_t)th[0] * th[1] * 3 * th[2]); if (fread(tf.data(), 1, tf.size(), w) != tf.size()) return 1; fclose(w); }
   auto scene = [&](double k) { glUniform1i(U("mode"), 0); glUniform1f(U("scene"), k); glDrawArrays(GL_POINTS, 0, nScene); };
   while (true) {
-    t = chrono::duration<double>(chrono::steady_clock::now() - T0).count() / slow; double dt = min(.05, t - last); last = t;
+    t = film ? nf++ / 60. : chrono::duration<double>(chrono::steady_clock::now() - T0).count() / slow; double dt = min(.05, t - last); last = t;
     double fl = start < 0 ? -1 : t - start, rev = fl < 0 ? 0 : clamp01((fl - total) / REVEAL), back = fl < 0 ? 0 : smooth(total, total + BACK, fl);
     if (back >= 1 || (t > 4 && start < 0)) break;
     spin += dt * smooth(0, .7, t) * (1 + .8 * t);
     // regia: posizione, grandezza e fame dei buchi neri
-    double B = BOOM[anim], eat = 0, pull = 0, sep = 1e5, bend = 0; float HO[8] = {1382.4f, 848, 1, 1, -9999, 0, 1, 0}; bool gone = fl >= 0;
-    if (anim == 0) { eat = pow(clamp01((t - .15) / (B - .4)), 1.5); pull = smooth(B - .55, B - .06, t); HO[2] = 1 - smooth(B - .35, B - .04, t); }
+    double B = BOOM[theme][anim], eat = 0, pull = 0, sep = 1e5, bend = 0; float HO[8] = {1382.4f, 848, 1, 1, -9999, 0, 1, 0}; bool gone = fl >= 0;
+    if (theme) ; else if (anim == 0) { eat = pow(clamp01((t - .15) / (B - .4)), 1.5); pull = smooth(B - .55, B - .06, t); HO[2] = 1 - smooth(B - .35, B - .04, t); }
     else if (anim == 1) {
       double x = clamp01(t / (B - .05)), w = smooth(.02, .5, x), a = -.35 + 2 * M_PI * 2.7 * (1 - pow(1 - x, .4)); sep = 1750 * pow(1 - x, .7);
       double dx = cos(a), dy = sin(a) * (.35 + .25 * w), cX = 1382.4 + (1280 - 1382.4) * w, cY = 848 + (800 - 848) * w, sh = 1 - smooth(.94, 1, x);
@@ -256,46 +441,55 @@ int main(int argc, char **argv) {
       double x = clamp01(t / B); HO[2] = 1 + 11 * pow(x, 3.2); eat = .8 * pow(smooth(.3, 1, x), 1.5); bend = smooth(0, .5, x); HO[0] += (1280 - 1382.4) * smooth(0, 1, x); HO[1] += 60 * smooth(.2, 1, x) * HO[2] / 3;
     } else eat = .95 * pow(clamp01((t - .1) / (B + .25)), 1.3);
     if (gone && anim != 2) HO[3] = HO[7] = 0, pull = 1, bend = 0;
-    glUniform4fv(U("H"), 2, HO); glUniform4f(U("win"), win[0], win[1], win[2], win[3]); glUniform1f(U("eat"), eat); glUniform1f(U("pull"), pull); glUniform1f(U("sep"), sep); glUniform1f(U("bend"), bend); glUniform1i(U("anim"), anim);
+    glUniform4fv(U("H"), 2, HO); glUniform4f(U("win"), win[0], win[1], win[2], win[3]); glUniform1f(U("eat"), eat); glUniform1f(U("pull"), pull); glUniform1f(U("sep"), sep); glUniform1f(U("bend"), bend); glUniform1i(U("anim"), anim); glUniform1i(U("style"), STYLE[theme][anim]); glUniform1f(U("T"), t); glUniform1f(U("B"), B); glUniform2f(U("O"), theme ? OX[theme][anim] : HO[0], theme ? OY[theme][anim] : HO[1]);
     if (start < 0) {                                     // aspetta la finestra e le posizioni delle scritte
-      if (!haveWin && (haveWin = kid && findWin(kid, win))) winT = t;
+      if (!haveWin && (haveWin = film ? t > .3 : kid && findWin(kid, win))) { winT = t; if (film) copy(FW, FW + 4, win); }
       FILE *h = haveWin ? fopen(ho.c_str(), "rb") : 0;
       if (h || (haveWin && t - winT > 1.2)) {
-        findWin(kid, win); float hd[2], q[4]; vector<V> fly;
+        if (!film) findWin(kid, win); float hd[2], q[4]; vector<V> fly;
         auto add = [&](float x, float y, float k, float delay) { fly.push_back({0, 0, 0, 0, 1.1f + .4f * R(), k, 0, 2, x, y, .08f + delay * SPREAD, R() * 900}); };
         for (int i = 0; i < 9000; i++) fly.push_back({0, 0, 0, 0, 1.f + .7f * R(), .5f + .5f * R(), 0, 3, 0, 0, 0, R() * 900});
         fly.push_back({0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0});
         if (h && fread(hd, 4, 2, h) == 2) {
-          float ox = win[0] + (win[2] - hd[0]) / 2, oy = win[1] + (win[3] - hd[1]) / 2;     // kitty centra il testo nella finestra
-          while (fread(q, 4, 4, h) == 4) add(ox + q[0], oy + q[1], q[2], q[3] < 0 ? .75f * R() : .15f + .7f * q[3] + .15f * R());
+          if (film) hd[0] = win[2], hd[1] = win[3];
+          float ox = win[0] + (win[2] - hd[0] * hs) / 2, oy = win[1] + (win[3] - hd[1] * hs) / 2;     // kitty centra il testo nella finestra
+          while (fread(q, 4, 4, h) == 4) add(ox + q[0] * hs, oy + q[1] * hs, q[2], q[3] < 0 ? .75f * R() : .15f + .7f * q[3] + .15f * R());
         }
         for (float s = 0, P = 2 * (win[2] + win[3]); s < P; s += 1.6f) {                    // il bordo della finestra
           float a = s, x, y; if (a < win[2]) x = a, y = 0; else if ((a -= win[2]) < win[3]) x = win[2], y = a; else if ((a -= win[3]) < win[2]) x = win[2] - a, y = win[3]; else x = 0, y = win[3] - (a - win[2]);
           add(win[0] + x, win[1] + y, .9f, .6f * R()); fly.back().R = 1; fly.back().f = s;
         }
-        if (h) { fclose(h); unlink(ho.c_str()); }
+        if (STYLE[theme][anim] == 4 && !body.empty()) for (auto &v : fly) { auto &b = body[size_t(R() * .9999f * body.size())]; v.x = b.first; v.y = b.second; }
+        if (h) { fclose(h); if (!film) unlink(ho.c_str()); }
         nFly = fly.size(); pts.insert(pts.end(), fly.begin(), fly.end()); glBufferData(GL_ARRAY_BUFFER, pts.size() * sizeof(V), pts.data(), GL_STATIC_DRAW);
-        start = max(t, BOOM[anim]);
+        start = max(t, BOOM[theme][anim]);
       }
     }
     glUniform1f(U("spin"), spin); glUniform1f(U("mixv"), smooth(.1, .8, t)); glUniform1f(U("boom"), fl); glUniform1f(U("dust"), 1 - rev);
     // sotto le finestre: lo sfondo in movimento; alla fine sfuma in quello fermo
-    eglMakeCurrent(ed, lo.e, lo.e, cx); glDisable(GL_SCISSOR_TEST); double k = 1 - back;
+    if (!film) eglMakeCurrent(ed, lo.e, lo.e, cx); glDisable(GL_SCISSOR_TEST); double k = 1 - back;
     glBlendFunc(GL_ONE, GL_ONE); glClearColor(4 / 255. , 4 / 255., 5 / 255., 1); glClear(GL_COLOR_BUFFER_BIT); scene(1);
     if (k < 1) { glBlendEquation(GL_FUNC_ADD); glBlendFunc(GL_ZERO, GL_CONSTANT_ALPHA); glBlendColor(0, 0, 0, k); glEnable(GL_BLEND);
       static GLuint fp = 0; if (!fp) { fp = glCreateProgram(); glAttachShader(fp, sh(GL_VERTEX_SHADER, "#version 300 es\nvoid main(){vec2 p=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);gl_Position=vec4(p,0.,1.);}")); glAttachShader(fp, sh(GL_FRAGMENT_SHADER, "#version 300 es\nprecision mediump float;out vec4 o;void main(){o=vec4(0.);}")); glLinkProgram(fp); }
       glUseProgram(fp); glDrawArrays(GL_TRIANGLES, 0, 3); glUseProgram(pr); glBlendEquation(GL_MAX); glBlendFunc(GL_ONE, GL_ONE); }
-    eglSwapBuffers(ed, lo.e);
+    if (film) glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, A.data()); else if (!eglSwapBuffers(ed, lo.e)) nomem("swap");
     // sopra a tutto: copre la finestra finche' non e' composta, e i puntini in volo
-    eglMakeCurrent(ed, hi.e, hi.e, cx); glClearColor(0, 0, 0, 0); glClear(GL_COLOR_BUFFER_BIT);
+    if (!film) eglMakeCurrent(ed, hi.e, hi.e, cx); glClearColor(0, 0, 0, 0); glClear(GL_COLOR_BUFFER_BIT);
     if (haveWin && rev < 1) {
       float m = 4 * mon.s, c = 1 - rev; glEnable(GL_SCISSOR_TEST); glScissor(win[0] - m, H - (win[1] + win[3] + m), win[2] + 2 * m, win[3] + 2 * m);
       glClearColor(4 / 255. * c, 4 / 255. * c, 5 / 255. * c, c); glClear(GL_COLOR_BUFFER_BIT); double s = 1 - smooth(.25, total - .15, fl); if (s > 0) scene(s); glDisable(GL_SCISSOR_TEST);
     }
     if (nFly) { glUniform1i(U("mode"), 1); glDrawArrays(GL_POINTS, nScene, nFly); }
-    ready = false; wl_callback_add_listener(wl_surface_frame(hi.s), &cbL, 0); eglSwapBuffers(ed, hi.e); if (++frames == 2) spawn();
-    while (!ready) if (wl_display_dispatch(dpy) < 0) return 0;
+    if (film) {                                          // compone a mano: sfondo, scena, finestra, puntini in volo
+      glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, Z.data()); const uint8_t *tt = tf.data() + (size_t)th[0] * th[1] * 3 * (start < 0 ? 0 : int(max(0., t - start) * 20) % th[2]);
+      for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { size_t q = (size_t)y * W + x, g = ((size_t)(H - 1 - y) * W + x) * 4; int c[3]; for (int k = 0; k < 3; k++) c[k] = A[g + k] + wall[q * 3 + k] * (255 - A[g + 3]) / 255;
+        int wx = x - (int)FW[0], wy = y - (int)FW[1]; if (haveWin && wx >= -2 && wy >= -2 && wx < FW[2] + 2 && wy < FW[3] + 2) { bool in = wx >= 0 && wy >= 0 && wx < FW[2] && wy < FW[3]; for (int k = 0; k < 3; k++) c[k] = !in ? 218 : wx < th[0] && wy < th[1] ? tt[((size_t)wy * th[0] + wx) * 3 + k] : 4 + k / 2; }
+        for (int k = 0; k < 3; k++) O3[q * 3 + k] = min(255, Z[g + k] + c[k] * (255 - Z[g + 3]) / 255); }
+      if (fwrite(O3.data(), 1, O3.size(), stdout) != O3.size()) return 1; continue;
+    }
+    ready = false; wl_callback_add_listener(wl_surface_frame(hi.s), &cbL, 0); if (!eglSwapBuffers(ed, hi.e)) nomem("swap"); if (++frames == 2) spawn();
+    while (!ready) if (!waitWl(dpy, 900)) nomem("nessuna risposta");
   }
-  unlink(ho.c_str());
-  if (getenv("BH_DEBUG")) fprintf(stderr, "wayland %.3f gl %.3f  fps %.1f  animazione %d  finestra %.2fs  volo %.2fs  fine %.2fs  puntini %zu+%zu\n", tw, tg, frames / t, anim, winT, start, t, nScene, nFly);
+  if (!film) unlink(ho.c_str());
+  if (getenv("BH_DEBUG")) fprintf(stderr, "wayland %.3f gl %.3f  fps %.1f  tema %d animazione %d  finestra %.2fs  volo %.2fs  fine %.2fs  puntini %zu+%zu\n", tw, tg, frames / t, theme, anim, winT, start, t, nScene, nFly);
 }
