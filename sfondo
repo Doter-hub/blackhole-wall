@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
 # cambia sfondo; Super+Q e i fastfetch seguono quello attivo
-#   sfondo          uno a caso, diverso dall'ultimo (all'avvio lo chiama seraph-wall)
+#   sfondo          uno a caso, diverso dall'ultimo
 #   sfondo 1..4     1 buco nero, 2 morte nera, 3 luna, 4 vortice
+#   sfondo predefinito 1..4 | caso    quello da mettere a ogni avvio, e subito (caso: uno diverso ogni volta)
+#   sfondo avvio    il predefinito, o uno a caso se non c'e' (lo chiama seraph-wall)
 N=(blackhole morte-nera luna vortice); D=~/.local/share/blackhole; P=~/Pictures/wallpapers
+case ${1:-} in
+  predefinito) case ${2:-} in [1-4]) echo "$2" > "$D/predefinito"; set -- "$2" ;; caso) rm -f "$D/predefinito"; exit 0 ;; *) set -- '?' ;; esac ;;
+  avvio) read -r Q 2>/dev/null < "$D/predefinito"; [[ ${Q:-} == [1-4] ]] && set -- "$Q" || set -- ;;
+esac
 case ${1:-} in
   [1-4]) T=$(($1 - 1)) ;;
   '') U=$(cat "$D/ultimo" 2>/dev/null); C=(); for i in 0 1 2 3; do [[ $i != "$U" && -s $P/${N[i]}.png ]] && C+=("$i"); done; T=${C[RANDOM % ${#C[@]}]:-0} ;;
-  *) echo "uso: sfondo [1-4]   1 buco nero, 2 morte nera, 3 luna, 4 vortice" >&2; exit 2 ;;
+  *) echo "uso: sfondo [1-4] | sfondo predefinito 1-4|caso   1 buco nero, 2 morte nera, 3 luna, 4 vortice" >&2; exit 2 ;;
 esac
 echo "$T" > "$D/ultimo"; echo "$T" > "${XDG_RUNTIME_DIR:-/tmp}/blackhole-theme"
 exec ~/.local/bin/seraph-wall "$P/${N[T]}.png"
