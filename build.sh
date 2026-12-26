@@ -14,10 +14,13 @@ if [ ! -s "$D/dots.bin" ] || [ blackhole.cpp -nt "$D/dots.bin" ]; then
   g++ -O2 -o "$B/bh" blackhole.cpp; "$B/bh" 2560 1600 "$D/dots.bin" > "$B/w.ppm"
   ffmpeg -v error -y -i "$B/w.ppm" "$B/w.png"; mv "$B/w.png" ~/Pictures/wallpapers/blackhole.png
 fi
-# gli altri tre sfondi (serve python con numpy). La luna parte da una foto di mani: MANI=immagine.jpg
-MANI=${MANI:-$HOME/sfondi/1000090643.jpg}; Q=(); for n in morte-nera luna vortice; do [[ $n == luna && ! -s $MANI ]] && continue; [[ -s $D/$n.bin && ! sfondi.py -nt $D/$n.bin ]] || Q+=("$n"); done
+# gli altri tre sfondi (serve python con numpy)
+Q=(); for n in morte-nera luna vortice; do
+  [[ $n == luna && -e $D/luna.mia ]] && continue      # luna.mia: hai la tua luna, non rifarla
+  [[ -s $D/$n.bin && ! sfondi.py -nt $D/$n.bin ]] || Q+=("$n")
+done
 if ((${#Q[@]})); then
-  g++ -O2 -o "$B/punti" punti.cpp; python3 sfondi.py "$B" "$MANI" "${Q[@]}"
+  g++ -O2 -o "$B/punti" punti.cpp; python3 sfondi.py "$B" "${MANI:--}" "${Q[@]}"
   for n in "${Q[@]}"; do [[ $n == vortice ]] || "$B/punti" "$B/$n.f32" 2560 1600 "$B/$n.bin" > "$B/$n.ppm"; ffmpeg -v error -y -i "$B/$n.ppm" "$B/$n.png"; mv "$B/$n.png" ~/Pictures/wallpapers/; mv "$B/$n.bin" "$D/"; done
   if [[ -s $B/luna-dietro.f32 ]]; then for n in dietro spicchio; do "$B/punti" "$B/luna-$n.f32" 2560 1600 "$B/luna-$n.bin" > /dev/null; done; cat "$B/luna-dietro.bin" "$B/luna-spicchio.bin" > "$D/luna2.bin"; fi
 fi

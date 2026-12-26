@@ -3,7 +3,7 @@
 #   sfondo          uno a caso, diverso dall'ultimo
 #   sfondo 1..4     1 buco nero, 2 morte nera, 3 luna, 4 vortice
 #   sfondo predefinito 1..4 | caso    quello da mettere a ogni avvio, e subito (caso: uno diverso ogni volta)
-#   sfondo avvio    il predefinito, o uno a caso se non c'e' (lo chiama seraph-wall)
+#   sfondo avvio    il predefinito, o uno a caso se non c'e' (da mettere nell'avvio di Hyprland)
 N=(blackhole morte-nera luna vortice); D=~/.local/share/blackhole; P=~/Pictures/wallpapers
 case ${1:-} in
   predefinito) case ${2:-} in [1-4]) echo "$2" > "$D/predefinito"; set -- "$2" ;; caso) rm -f "$D/predefinito"; exit 0 ;; *) set -- '?' ;; esac ;;
@@ -15,4 +15,8 @@ case ${1:-} in
   *) echo "uso: sfondo [1-4] | sfondo predefinito 1-4|caso   1 buco nero, 2 morte nera, 3 luna, 4 vortice" >&2; exit 2 ;;
 esac
 echo "$T" > "$D/ultimo"; echo "$T" > "${XDG_RUNTIME_DIR:-/tmp}/blackhole-theme"
-exec ~/.local/bin/seraph-wall "$P/${N[T]}.png"
+W=$P/${N[T]}.png
+[[ -x ~/.local/bin/seraph-wall ]] && exec ~/.local/bin/seraph-wall "$W"      # solo nel mio desktop
+pgrep -x awww-daemon >/dev/null || { awww-daemon >/dev/null 2>&1 & }
+for _ in $(seq 20); do awww img "$W" >/dev/null 2>&1 && exit 0; sleep .5; done
+echo "sfondo: awww non risponde, imposta tu $W" >&2; exit 1

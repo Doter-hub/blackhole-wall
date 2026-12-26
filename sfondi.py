@@ -1,5 +1,5 @@
-"""Mappe di luce degli sfondi: python sfondi.py CARTELLA immagine-delle-mani [quali...]   (poi ci pensa punti.cpp)
-morte-nera e vortice sono disegnati da zero; luna usa le mani dell'immagine passata e una luna ridisegnata."""
+"""Mappe di luce degli sfondi: python sfondi.py CARTELLA - [quali...]   (poi ci pensa punti.cpp)
+morte-nera e vortice sono disegnati da zero; anche la luna; al posto di "-" si puo' passare un'immagine 735x420 con una luna di cui tenere lo sfondo."""
 import subprocess
 import sys
 import numpy as np
@@ -70,15 +70,20 @@ def blur(a, s):
 
 
 def luna(img):
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", img, "-vf", "format=gray", "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
-    w, h = 735, 420; a = np.frombuffer(raw, np.uint8).reshape(h, w).astype(np.float32) / 255
-    f, m = blur(a, 1.5), blur(a, 3.4)           # la grana sparisce, i contorni restano
-    k = S(.10, .35, m); g = f * k + m * (1 - k)
-    z = 3.62; u, v = (x - W / 2) / z + w / 2, (y - H / 2 - 20) / z + h / 2                              # ingrandimento bicubico, morbido
-    iu, iv = np.clip(np.floor(u - .5).astype(int), 0, w - 2), np.clip(np.floor(v - .5).astype(int), 0, h - 2); fu, fv = np.clip(u - .5 - iu, 0, 1), np.clip(v - .5 - iv, 0, 1)
-    fu, fv = fu * fu * (3 - 2 * fu), fv * fv * (3 - 2 * fv)
-    t = (g[iv, iu] * (1 - fu) + g[iv, iu + 1] * fu) * (1 - fv) + (g[iv + 1, iu] * (1 - fu) + g[iv + 1, iu + 1] * fu) * fv
-    t = np.where((u < 1) | (v < 1) | (u > w - 1) | (v > h - 1), 0, t)
+    w, h, z = 735, 420, 3.62
+    if img:
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", img, "-vf", "format=gray", "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
+        a = np.frombuffer(raw, np.uint8).reshape(h, w).astype(np.float32) / 255
+        f, m = blur(a, 1.5), blur(a, 3.4)           # la grana sparisce, i contorni restano
+        k = S(.10, .35, m); g = f * k + m * (1 - k)
+        u, v = (x - W / 2) / z + w / 2, (y - H / 2 - 20) / z + h / 2                              # ingrandimento bicubico, morbido
+        iu, iv = np.clip(np.floor(u - .5).astype(int), 0, w - 2), np.clip(np.floor(v - .5).astype(int), 0, h - 2); fu, fv = np.clip(u - .5 - iu, 0, 1), np.clip(v - .5 - iv, 0, 1)
+        fu, fv = fu * fu * (3 - 2 * fu), fv * fv * (3 - 2 * fv)
+        t = (g[iv, iu] * (1 - fu) + g[iv, iu + 1] * fu) * (1 - fv) + (g[iv + 1, iu] * (1 - fu) + g[iv + 1, iu + 1] * fu) * fv
+        t = np.where((u < 1) | (v < 1) | (u > w - 1) | (v > h - 1), 0, t)
+    else:                                       # senza foto: la luna da sola, con un alone di polvere
+        q = np.hypot(x - ((304.5 - w / 2) * z + W / 2), y - ((196 - h / 2) * z + H / 2 + 20)) / (81.5 * z)
+        t = (.62 * np.exp(-np.maximum(0, q - 1) / .10) + .30 * np.exp(-np.maximum(0, q - 1) / .55)) * (.25 + 1.3 * fbm(x / 70, y / 70, 61))
     cx, cy, R = (304.5 - w / 2) * z + W / 2, (196 - h / 2) * z + H / 2 + 20, 81.5 * z
     X, Y = (x - cx) / R, (cy - y) / R; r2 = X * X + Y * Y; Z = np.sqrt(np.maximum(0, 1 - r2)); body = r2 < 1
     sea = 0
@@ -90,14 +95,14 @@ def luna(img):
         a0, r0, rr = gr.random() * 6.283, np.sqrt(gr.random()) * .93, .018 + .06 * gr.random() ** 3
         q = np.hypot(X - r0 * np.cos(a0), Y - r0 * np.sin(a0)) / rr; moon *= 1 - .55 * np.exp(-(q / .75) ** 4); moon += .30 * np.exp(-((q - 1.05) / .22) ** 2)
     moon += .5 * S(.93, .995, np.sqrt(r2)) * S(-.4, .5, X - .4 * Y)
-    hand = S(.05, -.05, Y + .42 + .70 * (X + 1.07) + .05 * np.sin(X * 7)) * body                                # le dita davanti alla luna
+    hand = S(.05, -.05, Y + .42 + .70 * (X + 1.07) + .05 * np.sin(X * 7)) * body * bool(img)                                # le dita davanti alla luna
     front = body & (hand < .5); t = np.where(front, np.minimum(1, moon) * .8, t ** 1.35 * .95)
     t = np.where((t < .02) & ~front, .0042, t); near = np.hypot(x - cx, y - cy)
-    hands = ~front & (t > .012) & (((X > 1.35) & (Y < .62)) | ((Y < -.22) & ~((X > .8) & (X <= 1.35) & (Y > -.55))))                              # tutto il resto e' polvere e luce
+    hands = bool(img) & ~front & (t > .012) & (((X > 1.35) & (Y < .62)) | ((Y < -.22) & ~((X > .8) & (X <= 1.35) & (Y > -.55))))                              # tutto il resto e' polvere e luce
     side = S(-1.6, 2.0, X); q4 = blur(hands[::8, ::8].astype(np.float32), 7)                                # quanto ogni punto segue la mano: sfumato, cosi' niente strappi
     gx, gy = np.clip(x / 8, 0, q4.shape[1] - 1.001), np.clip(y / 8, 0, q4.shape[0] - 1.001); ix, iy = gx.astype(int), gy.astype(int); gx, gy = gx - ix, gy - iy
     seg = (q4[iy, ix] * (1 - gx) + q4[iy, ix + 1] * gx) * (1 - gy) + (q4[iy + 1, ix] * (1 - gx) + q4[iy + 1, ix + 1] * gx) * gy   # senza gradini: niente strisce quando si muove
-    save("luna", t, np.where(front, 1, np.where(hands, 2, 0) + np.where(front, 0, .4 * seg)), np.where(front, Z, side))
+    save("luna", t, np.where(front, 1 if img else .9, np.where(hands, 2, 0) + np.where(front, 0, .4 * seg)), np.where(front, Z, side))
     # quello che la luna nasconde: luce e dita che continuano dietro, e lo spicchio di luna coperto dalle dita
     out = (~body & (near < 1.6 * R)).astype(np.float32)[::4, ::4]; num, den = blur(np.minimum(t, .7)[::4, ::4] * out, 22), blur(out, 22)
     back = np.kron(num / np.maximum(den, 1e-3), np.ones((4, 4), np.float32))[:H, :W]; back = blur(back[::2, ::2], 6).repeat(2, 0).repeat(2, 1)
@@ -131,6 +136,6 @@ if __name__ == "__main__":
     if "morte-nera" in todo:
         morte()
     if "luna" in todo:
-        luna(sys.argv[2])
+        luna(sys.argv[2] if sys.argv[2] != "-" else None)
     if "vortice" in todo:
         vortice()

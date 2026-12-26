@@ -274,7 +274,7 @@ void scena(int h, int ty, inout vec2 P, inout float size) {
   }
   if (!moon && (anim == 0 || anim == 2)) al *= 1. - min(1., 5.*W*(1. - W))*ss(.04, .3, x);   // chi sta a meta' tra mano e luce si spegne, invece di tirarsi in un filo
   if (die) { float e = length(P - mc)/mr; al *= anim == 0 || anim == 2 ? ss(.98, 1.22, e)*mix(.22, ss(.35, .95, l/MR), W) : seen*mix(.10, ss(.55, 1., l/MR)*.8, W); if (anim == 2 && x > .40) al *= 1. - ss(.40, .62, x)*(1. - W); }
-  if (moon && T < 1.2 && (anim == 0 || (anim == 2 && x < .5))) { vec2 e = (P - MO)/MR; float f = -e.y + .42 + .70*(e.x + 1.07); al *= p.x > 1.2 ? ss(-.03, .05, f) : ss(-.12, -.04, f); }   // le dita restano davanti alla luna
+  if (moon && p.x > .95 && T < 1.2 && (anim == 0 || (anim == 2 && x < .5))) { vec2 e = (P - MO)/MR; float f = -e.y + .42 + .70*(e.x + 1.07); al *= p.x > 1.2 ? ss(-.03, .05, f) : ss(-.12, -.04, f); }   // le dita restano davanti alla luna
   else if (p.x > 1.2 && moon) al *= anim == 0 || anim == 2 ? 1. : ss(.1, .5, T);
   if (boom > 0.) {
     if (moon && anim > 1) { al = 0.; if (anim == 2) { P = O + (P - O)*(1. + 2.*boom); al = q.y*exp(-boom*7.); } }

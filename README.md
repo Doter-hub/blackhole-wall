@@ -1,6 +1,6 @@
 # blackhole-wall
 
-**A black hole wallpaper that wakes up and builds your terminal.** Press `Super+Q`: the black hole on the desktop starts moving, collapses, explodes, and its dots land as the text of a new kitty window.
+**Four dot-art wallpapers that wake up and build your terminal.** Press `Super+Q`: the black hole on the desktop starts moving, collapses, explodes, and its dots land as the text of a new kitty window. The Death Star, the moon and the vortex do it their own way.
 
 **English** · [Italiano](README.it.md)
 
@@ -10,11 +10,20 @@ For Hyprland, or another Wayland compositor with `wlr-layer-shell` (only Hyprlan
 
 ## What's inside
 
-- **The wallpaper**: drawn from scratch by [`blackhole.cpp`](blackhole.cpp). It traces light around a non-rotating black hole, adds the Doppler effect to the disc, then turns the result into about 60,000 dots.
-- **Four opening animations**, picked at random and never the same twice in a row: the disc collapses, a second black hole arrives and merges, two jets fire, or you fall in.
-- **Three terminal scenes** with your system info, replacing the usual fastfetch logo. They keep moving for about a minute, then stop.
+- **Four wallpapers**, all drawn from scratch by code. [`blackhole.cpp`](blackhole.cpp) traces light around a non-rotating black hole and turns it into about 60,000 dots; [`sfondi.py`](sfondi.py) makes the other three.
+- **Sixteen opening animations**, four per wallpaper, picked at random and never the same twice in a row.
+- **Sixteen terminal scenes** with your system info, four per wallpaper, replacing the usual fastfetch logo. They keep moving for about a minute, then stop.
 
-![The three terminal scenes](docs/scenes.png)
+![One animation for each wallpaper: collapse, superlaser, ring, tornado](docs/themes.webp)
+
+| Wallpaper | Opening animations |
+|---|---|
+| 1 Black hole | collapse, merger with a second one, jets, falling in |
+| 2 Death Star | superlaser on a planet, reactor explosion, shot at the screen, hyperspace |
+| 3 Moon | crushed to a point, turned to sand, thrown at you, unrolled into a ring |
+| 4 Vortex | sucked in, currents, gyroscope, tornado |
+
+![The sixteen terminal scenes](docs/scenes.webp)
 
 The terminal opens at once underneath and the animation only covers it, so you never lose it. Press `Super+Q` again to skip the animation.
 
@@ -24,7 +33,7 @@ On Arch Linux:
 
 ```bash
 sudo pacman -S --needed base-devel wayland wayland-protocols libglvnd freetype2 fontconfig \
-  ffmpeg kitty fastfetch awww ttf-cascadia-code-nerd
+  ffmpeg python-numpy kitty fastfetch awww ttf-cascadia-code-nerd
 ```
 
 ## Install
@@ -35,13 +44,17 @@ cd blackhole-wall
 ./build.sh
 ```
 
-It compiles and installs into your home, without sudo. Then:
+It compiles, draws the wallpapers and installs into your home, without sudo. It takes about a minute. Then:
 
-1. **Set the wallpaper**, with awww or any other tool:
+1. **Choose the wallpaper.** `sfondo` sets it with awww, and tells the animations and scenes which one is on:
 
    ```bash
-   awww img ~/Pictures/wallpapers/blackhole.png
+   ~/.local/bin/sfondo                  # a random one
+   ~/.local/bin/sfondo 2                # the Death Star
+   ~/.local/bin/sfondo predefinito 3    # the moon, now and at every start ("caso" goes back to random)
    ```
+
+   Run `~/.local/bin/sfondo avvio` when Hyprland starts to get your default, or a random one.
 
 2. **Bind the key** in Hyprland, replacing your terminal shortcut. In `hyprland.lua`:
 
@@ -56,23 +69,27 @@ It compiles and installs into your home, without sudo. Then:
    [[ -f ~/.local/share/blackhole/start.sh ]] && source ~/.local/share/blackhole/start.sh
    ```
 
-   This also makes plain `fastfetch` show a random scene, and `fastfetch 0`, `1` or `2` a specific one. With any other option it is the normal fastfetch.
+   This also makes plain `fastfetch` show a random scene, and `fastfetch 1` to `4` a specific one, and `fastfetch 2 3` the third scene of the second wallpaper. With any other option it is the normal fastfetch.
 
 ## Good to know
 
-- The wallpaper is 2560×1600. On other sizes it is scaled to fill the screen, which I haven't tested.
-- The animation starts from this wallpaper: with a different one, the picture changes when it begins.
+- The wallpapers are 2560×1600. On other sizes they are scaled to fill the screen, which I haven't tested.
+- The animation starts from the wallpaper chosen with `sfondo`: if you set another picture yourself, it changes when the animation begins.
+- When video memory is full, for example with a local AI model loaded, the CPU draws the animation at half resolution, less smoothly.
 - Terminals narrower than 96 columns show a simple list instead of the full scene.
 - If you shrink an open terminal a lot, its text can wrap over the drawing. `clear` fixes it.
 - CPU and GPU load in the second scene come from the status bar in my own setup. Without it, those two lines are left out.
-- The scenes and the code comments are in Italian.
+- The scenes, the `sfondo` command and the code comments are in Italian.
 
 | Variable | Effect |
 |---|---|
 | `BH_ANIM=0…3` | Choose the opening animation |
+| `BH_THEME=0…3` | Choose the wallpaper the animation belongs to |
 | `BH_OUTPUT=name` | Choose the monitor |
 | `BH_SLOW=4` | Slow the animation down, for recording |
 
 ## License
 
 [MIT](LICENSE). Made with the help of Claude Code.
+
+The Death Star is unofficial fan art. Star Wars belongs to Lucasfilm and Disney, who have nothing to do with this project.
